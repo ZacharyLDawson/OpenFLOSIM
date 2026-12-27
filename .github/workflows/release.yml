@@ -2,33 +2,67 @@ name: Windows release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    env:
+      CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Verify package version
+        with:
+          fetch-depth: 0
+      - name: Determine release version
+        id: version
         shell: pwsh
         run: |
           $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
-          $version = ($metadata.packages | Where-Object name -eq 'OpenFLOSIM').version
-          if ($env:GITHUB_REF_NAME -ne "v$version") {
-            throw "The release tag must match the Cargo package version."
+          $version = [version]($metadata.packages | Where-Object name -eq 'OpenFLOSIM').version
+          $latest = gh release view --json tagName --jq .tagName
+          if ($LASTEXITCODE) { throw "Cannot read latest release" }
+          if ((git rev-parse "$latest^{commit}") -eq $env:GITHUB_SHA) { exit 0 }
+          $previous = [version]$latest.TrimStart('v')
+          if ($version -le $previous) {
+            $version = [version]::new($previous.Major, $previous.Minor, $previous.Build + 1)
+            foreach ($file in 'Cargo.toml','Cargo.lock') {
+              $content = Get-Content -Raw $file
+              $updated = $content -replace '(?m)(^name = "OpenFLOSIM"\r?\nversion = ")[^"]+"', ('${1}' + $version + '"')
+              if ($updated -eq $content) { throw "Cannot update $file" }
+              Set-Content $file -Value $updated -Encoding utf8NoBOM -NoNewline
+            }
           }
-      - name: Test and build
+          "tag=v$version" >> $env:GITHUB_OUTPUT
+      - name: Test and build Windows executable
+        if: steps.version.outputs.tag != ''
         run: |
           cargo fmt --all -- --check
+          if ($LASTEXITCODE) { exit 1 }
           cargo test --release --locked
+          if ($LASTEXITCODE) { exit 1 }
           cargo build --release --locked
-      - name: Publish Windows executable
-        shell: pwsh
+      - name: Publish verified build
+        if: steps.version.outputs.tag != ''
         env:
-          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
-          gh release create $env:GITHUB_REF_NAME target/release/OpenFLOSIM.exe --verify-tag --generate-notes --latest
+          if (git status --porcelain -- Cargo.toml Cargo.lock) {
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Set package version to $env:TAG" -- Cargo.toml Cargo.lock
+            if ($LASTEXITCODE) { exit 1 }
+            git push origin HEAD:main
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          $sha = git rev-parse HEAD
+          gh release create $env:TAG target/x86_64-pc-windows-msvc/release/OpenFLOSIM.exe --target $sha --generate-notes --latest
