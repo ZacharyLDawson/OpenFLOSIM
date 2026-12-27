@@ -130,6 +130,25 @@ impl Default for ProductSpec {
     }
 }
 
+/// Solids separation by dryness: the lower outlet leaves at `solids` wt % of
+/// component `solid`, holding `capture` % of the solid fed. Liquids keep their
+/// feed proportions in both outlets.
+#[derive(PartialEq, Clone, Copy, Serialize, Deserialize)]
+pub struct CakeSpec {
+    pub solid: usize,
+    pub solids: f64,
+    pub capture: f64,
+}
+impl Default for CakeSpec {
+    fn default() -> Self {
+        Self {
+            solid: 1,
+            solids: 30.,
+            capture: 100.,
+        }
+    }
+}
+
 pub fn convert(w: Mix, to_moles: bool, mw: Mix) -> Mix {
     let a: Mix = std::array::from_fn(|i| {
         if w[i] == 0. {
@@ -236,6 +255,12 @@ impl Default for Pipe {
 }
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Stream {
+    /// Measured mixture density in kg/m³. `None` uses additive volumes.
+    #[serde(default)]
+    pub density: Option<f64>,
+    /// Composition was entered as mass per volume, so a density change keeps it.
+    #[serde(default)]
+    pub concentration: bool,
     #[serde(default)]
     pub flow_unit: Option<usize>,
     #[serde(default)]
@@ -269,6 +294,8 @@ pub struct Stream {
 pub struct Spec {
     #[serde(default)]
     pub product: Option<ProductSpec>,
+    #[serde(default)]
+    pub cake: Option<CakeSpec>,
     pub pressure: f64,
     pub efficiency: f64,
     #[serde(deserialize_with = "recoveries")]
@@ -281,6 +308,7 @@ impl Default for Spec {
     fn default() -> Self {
         Self {
             product: None,
+            cake: None,
             pressure: 150.,
             efficiency: 0.75,
             recovery: base([0.5, 0.90, 0.1, 0.5], 0.5),
@@ -316,6 +344,29 @@ impl Data {
         let rho = self.density(w);
         w.map(|x| x * rho)
     }
+    /// As `from_concentrations`, using a measured density when one is given.
+    pub fn from_concentrations_at(
+        self,
+        mut c: Mix,
+        balance: usize,
+        density: Option<f64>,
+    ) -> Option<Mix> {
+        let Some(rho) = density else {
+            return self.from_concentrations(c, balance);
+        };
+        if balance >= N || !(rho > 0.) || c.iter().any(|v| !v.is_finite() || *v < 0.) {
+            return None;
+        }
+        c[balance] = 0.;
+        let mut w = c.map(|v| v / rho);
+        let rest = 1. - w.iter().sum::<f64>();
+        if rest < -1e-12 {
+            return None;
+        }
+        w[balance] = rest.max(0.);
+        Some(w)
+    }
+
     pub fn from_concentrations(self, mut c: Mix, balance: usize) -> Option<Mix> {
         if balance >= N || c.iter().any(|v| !v.is_finite() || *v < 0.) {
             return None;
@@ -392,6 +443,10 @@ impl Project {
             .units
             .iter()
             .any(|u| u.spec.product.is_some_and(|r| r.component == k))
+            || self
+                .units
+                .iter()
+                .any(|u| u.spec.cake.is_some_and(|r| r.solid == k))
         {
             return Err("Change the key component in the separation specification first.");
         }
@@ -428,6 +483,11 @@ impl Project {
             if let Some(r) = &mut u.spec.product {
                 if r.component > k {
                     r.component -= 1;
+                }
+            }
+            if let Some(r) = &mut u.spec.cake {
+                if r.solid > k {
+                    r.solid -= 1;
                 }
             }
         }
@@ -511,6 +571,8 @@ impl Project {
         let lower = self.units[from].kind.products() == 2
             && self.streams.iter().any(|s| s.from == from && !s.lower);
         self.streams.push(Stream {
+            density: None,
+            concentration: false,
             flow_unit: None,
             role: LineRole::Process,
             kelvin: false,
@@ -591,6 +653,56 @@ impl Project {
         p.streams[0].temp = Some(25.);
         p.streams[1].pipe.rise = 4.;
         p.streams[2].pin = true;
+        p
+    }
+    /// Cross-flow membrane recovering precipitated BaSO4: 1800 L/h of slurry
+    /// at 1.5 g/L and 1.1 g/cm³, concentrated to 30 wt % solids.
+    pub fn membrane_example() -> Self {
+        let mut p = Self::default();
+        p.add_material(&Material {
+            name: "Barium sulphate".into(),
+            reference: "7727-43-7 · BaSO4".into(),
+            mw: 233.39,
+            rho: 4500.,
+            cp: 0.45,
+            mu: 0.89,
+        })
+        .expect("example material");
+        for (k, point) in [
+            (Kind::Feed, [80., 240.]),
+            (Kind::Separator, [400., 240.]),
+            (Kind::Outlet, [810., 95.]),
+            (Kind::Outlet, [810., 380.]),
+        ] {
+            p.add(k, point);
+        }
+        p.connect(0, Some(1), [0.; 2]);
+        p.connect(1, Some(2), [0.; 2]);
+        p.connect(1, Some(3), [0.; 2]);
+        p.units[1].tag = "MF-101".into();
+        p.units[1].spec.cake = Some(CakeSpec::default());
+        p.units[2].tag = "Permeate".into();
+        p.units[3].tag = "Retentate".into();
+        for s in &mut p.streams {
+            s.hourly = true;
+            s.pin = true;
+        }
+        let feed = &mut p.streams[0];
+        feed.density = Some(1100.);
+        feed.concentration = true;
+        feed.mix = [0.; N];
+        feed.mix[1] = 1.5 / 1100.;
+        feed.mix[0] = 1. - feed.mix[1];
+        // 1800 L/h, shown in the units the question gives.
+        feed.mass = Some(1.8 * 1100. / 3600.);
+        feed.flow_unit = Some(MASS.len());
+        p.mass_only = true;
+        p.notes.push(Note {
+            view: 0,
+            pos: [60., 390.],
+            text: "Feed 1800 L/h, 1.5 g/L BaSO4, 1.1 g/cm³. Retentate 30 wt % solids.".into(),
+            leader: false,
+        });
         p
     }
     pub fn worksheet() -> Self {
@@ -681,7 +793,8 @@ impl Project {
                 .all(|x| *x > 0. && *x <= 1e6)
             && self.units.iter().all(|u| u.pos.iter().all(ok))
             && self.streams.iter().all(|s| {
-                s.from < self.units.len()
+                s.density.is_none_or(|d| d > 0. && d <= 1e6)
+                    && s.from < self.units.len()
                     && s.to.is_none_or(|i| i < self.units.len())
                     && s.end.iter().all(ok)
                     && s.bend.iter().flatten().all(|v| v.abs() < 1e6)
@@ -732,6 +845,55 @@ impl Solution {
     pub fn failed(&self) -> bool {
         self.issues.iter().any(|i| !i.warning)
     }
+}
+/// Worked substitutions for a separator that uses a retentate solids target.
+pub fn cake_steps(p: &Project, r: &Solution, i: usize) -> Option<Vec<String>> {
+    let cake = p.units.get(i)?.spec.cake?;
+    if r.failed() || p.units[i].kind != Kind::Separator {
+        return None;
+    }
+    let j = *p.inputs(i).first()?;
+    let outputs = p.outputs(i);
+    let (top, bottom) = (*outputs.first()?, *outputs.get(1)?);
+    let x = r.states.get(j)?;
+    let w = x.mix?;
+    let feed = x.mass? * 3600.;
+    let permeate = r.states.get(top)?.mass? * 3600.;
+    let retentate = r.states.get(bottom)?.mass? * 3600.;
+    let rho = p.streams[j].density(p.data, w);
+    let litres = feed / rho * 1000.;
+    let fraction = w[cake.solid];
+    let solids = feed * fraction;
+    let name = &p.names[cake.solid];
+    let mut steps = vec![
+        format!(
+            "Feed mass = {litres:.1} L/h × {:.4} kg/L = {feed:.2} kg/h",
+            rho / 1000.
+        ),
+        format!(
+            "Solids in feed ({name}) = {litres:.1} L/h × {:.4} g/L = {solids:.4} kg/h",
+            fraction * rho
+        ),
+        format!(
+            "Feed solids mass fraction = {solids:.4} / {feed:.2} = {fraction:.6} ({:.4} wt %)",
+            fraction * 100.
+        ),
+    ];
+    let caught = solids * cake.capture / 100.;
+    if cake.capture < 100. {
+        steps.push(format!(
+            "Solids to retentate = {solids:.4} × {}% = {caught:.4} kg/h",
+            cake.capture
+        ));
+    }
+    steps.push(format!(
+        "Retentate total = {caught:.4} / {}% = {retentate:.3} kg/h",
+        cake.solids
+    ));
+    steps.push(format!(
+        "Permeate total = {feed:.2} − {retentate:.3} = {permeate:.3} kg/h"
+    ));
+    Some(steps)
 }
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-8 * a.abs().max(b.abs()).max(1.)
@@ -920,7 +1082,35 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
             if u.kind == Kind::Splitter {
                 recovery = [recovery[0]; N];
             }
-            if let Some(spec) = u.spec.product {
+            if let Some(cake) = u.spec.cake.filter(|_| u.kind == Kind::Separator) {
+                let k = cake.solid;
+                if k >= p.names.len()
+                    || !(cake.solids > 0. && cake.solids <= 100.)
+                    || !(cake.capture > 0. && cake.capture <= 100.)
+                    || !(w[k] > 0. && w[k] < 1.)
+                {
+                    r.issue(
+                        vec![Unit(i)],
+                        "Select the solid in a solid–liquid feed and enter percentages above zero.",
+                        false,
+                    );
+                    return r;
+                }
+                let caught = w[k] * cake.capture / 100.;
+                let retentate = caught / (cake.solids / 100.);
+                // Share of the feed liquid that leaves with the solids.
+                let held = (retentate - caught) / (1. - w[k]);
+                if held >= 1. {
+                    r.issue(
+                        vec![Unit(i)],
+                        "Retentate solids must be more concentrated than the feed.",
+                        false,
+                    );
+                    return r;
+                }
+                recovery = [1. - held; N];
+                recovery[k] = 1. - cake.capture / 100.;
+            } else if let Some(spec) = u.spec.product {
                 let k = spec.component;
                 if k >= p.names.len()
                     || !(0.0..100.).contains(&spec.bottoms)
@@ -1372,4 +1562,78 @@ fn concentration_and_removal() {
     let before = solve(&col).states[1].mass;
     col.remove_material(0).unwrap();
     assert_eq!(solve(&col).states[1].mass, before);
+}
+
+#[test]
+fn membrane_solids_question() {
+    let p = Project::membrane_example();
+    let r = solve(&p);
+    assert!(!r.failed() && r.issues.is_empty(), "{r:?}");
+    let kg_h = |j: usize| r.states[j].mass.unwrap() * 3600.;
+    let solids = |j: usize| kg_h(j) * r.states[j].mix.unwrap()[1];
+    assert!(close(solids(0), 2.7));
+    assert!(close(r.states[0].mix.unwrap()[1], 2.7 / 1980.));
+    assert!(close(kg_h(2), 9.));
+    assert!(close(kg_h(1), 1971.));
+    assert!(close(solids(2), 2.7));
+    assert_eq!(solids(1), 0.);
+    let steps = cake_steps(&p, &r, 1).unwrap().join("\n");
+    for text in ["2.7000 kg/h", "0.001364", "9.000 kg/h", "1971.000 kg/h"] {
+        assert!(steps.contains(text), "{text}\n{steps}");
+    }
+}
+
+#[test]
+fn cake_spec_reverse_capture_and_limits() {
+    // Solve backwards from a known retentate flow.
+    let mut p = Project::membrane_example();
+    p.streams[0].mass = None;
+    p.streams[2].mass = Some(18. / 3600.);
+    let r = solve(&p);
+    assert!(close(r.states[0].mass.unwrap() * 3600., 3960.));
+    // Partial capture leaves the rest of the solid in the permeate.
+    let mut p = Project::membrane_example();
+    p.units[1].spec.cake.as_mut().unwrap().capture = 90.;
+    let r = solve(&p);
+    let out = |j: usize| r.states[j].mass.unwrap() * 3600. * r.states[j].mix.unwrap()[1];
+    assert!(close(out(2), 2.43) && close(out(1), 0.27));
+    assert!(close(r.states[2].mix.unwrap()[1], 0.3));
+    // A target more dilute than the feed, or zero, is rejected.
+    for target in [0.1, 0.] {
+        p.units[1].spec.cake.as_mut().unwrap().solids = target;
+        assert!(solve(&p).failed());
+    }
+    assert!(p.remove_material(1).is_err());
+}
+
+#[test]
+fn measured_density_and_saved_example() {
+    let mut p = Project::membrane_example();
+    let data = p.data;
+    let s = &mut p.streams[0];
+    // A new density keeps the entered L/h and g/L.
+    s.set_density(data, Some(1200.), 0);
+    assert!(close(s.mass.unwrap() * 3600., 1.8 * 1200.));
+    assert!(close(s.mix[1] * 1200., 1.5));
+    // Mass fractions stay fixed when the composition was entered that way.
+    s.concentration = false;
+    let w = s.mix;
+    s.set_density(data, Some(1100.), 0);
+    assert_eq!(s.mix, w);
+    // Older files have neither field.
+    let mut value = serde_json::to_value(Project::membrane_example()).unwrap();
+    for s in value["streams"].as_array_mut().unwrap() {
+        s.as_object_mut().unwrap().remove("density");
+        s.as_object_mut().unwrap().remove("concentration");
+    }
+    assert!(serde_json::from_value::<Project>(value).is_ok());
+    let saved: Project =
+        serde_json::from_str(include_str!("../examples/Barium sulphate.ofsim")).unwrap();
+    let (a, b) = (solve(&saved), solve(&Project::membrane_example()));
+    assert!(saved.names == ["Water", "Barium sulphate"] && saved.units.len() == 4);
+    assert!(a.issues.is_empty());
+    for (x, y) in a.states.iter().zip(&b.states) {
+        assert!(close(x.mass.unwrap(), y.mass.unwrap()));
+        assert!(close(x.mix.unwrap()[1], y.mix.unwrap()[1]));
+    }
 }

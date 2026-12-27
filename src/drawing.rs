@@ -272,7 +272,13 @@ pub fn route(p: &Project, j: usize, v: usize) -> Vec<Pos2> {
     vec![a, pos2(x, a.y), pos2(x, b.y), b]
 }
 pub fn flow(s: &Stream, v: f64) -> String {
-    if s.rate_index() == 1 {
+    let i = s.rate_index();
+    // Volume flows entered per hour report their mass balances per hour too.
+    let hourly_volume = i >= MASS.len()
+        && VOLUME
+            .get(i - MASS.len())
+            .is_some_and(|(u, _)| u.ends_with("/h") || u.ends_with("/hr"));
+    if i == 1 || hourly_volume {
         format!("{:.2} kg/h", v * 3600.)
     } else {
         if s.rate_index() < MASS.len() {

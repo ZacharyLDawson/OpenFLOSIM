@@ -432,7 +432,8 @@ impl App {
                 tag.insert(0, '\'');
             }
             let temp = x.temp.map(|t| t.to_string()).unwrap_or_default();
-            let concentrations = self.p.data.concentrations(x.mix.unwrap())[..self.p.names.len()]
+            let rho = s.density(self.p.data, x.mix.unwrap());
+            let concentrations = x.mix.unwrap().map(|w| w * rho)[..self.p.names.len()]
                 .iter()
                 .map(f64::to_string)
                 .collect::<Vec<_>>()

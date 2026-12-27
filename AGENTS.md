@@ -4,7 +4,7 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 
 - Preserve older .ofsim projects through serde defaults and aliases. Keep both product ports distinct in splitters, separators and columns.
 - Snap nearby connected ports within 12 screen pixels by default. Respect the user threshold and Alt override. Only physical pipe elevation contributes to pressure.
-- Keep solved products visible above balance errors. Test the five ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
+- Keep solved products visible above balance errors. Test the six ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
 - Explain the scope of series hydraulics, column shortcuts and tank inventory projections in the model guide.
 
 - Keep the executable and window icons in sync with app_icon.png. Use Cargo package metadata in the title and ribbon.

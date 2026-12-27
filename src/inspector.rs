@@ -91,7 +91,7 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
         }
     });
     let i = s.rate_index();
-    let (label, f) = rate_scale(i, data, mix);
+    let (label, f) = s.rate(i, data, mix);
     ui.horizontal(|ui| {
         if let Some(m) = &mut s.mass {
             number(ui, m, f, 0., 1e9);
@@ -136,6 +136,48 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
 fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) {
     let spec = &mut u.spec;
     let kind = u.kind;
+    if kind == Kind::Separator {
+        let mut on = spec.cake.is_some();
+        if ui
+            .checkbox(&mut on, "Specify retentate / cake solids")
+            .changed()
+        {
+            spec.cake = on.then_some(CakeSpec {
+                solid: 1.min(names.len() - 1),
+                ..Default::default()
+            });
+            if on {
+                spec.product = None;
+            }
+        }
+        if let Some(rule) = &mut spec.cake {
+            ComboBox::from_label("Solid")
+                .selected_text(&names[rule.solid.min(names.len() - 1)])
+                .show_ui(ui, |ui| {
+                    for (i, name) in names.iter().enumerate() {
+                        ui.selectable_value(&mut rule.solid, i, name);
+                    }
+                });
+            ui.label("Solids in lower outlet");
+            ui.add(
+                DragValue::new(&mut rule.solids)
+                    .speed(0.1)
+                    .suffix(" wt %")
+                    .range(0.001..=100.),
+            );
+            ui.label("Feed solids captured");
+            ui.add(
+                DragValue::new(&mut rule.capture)
+                    .speed(0.1)
+                    .suffix(" %")
+                    .range(0.001..=100.),
+            );
+            ui.weak(
+                "Lower outlet is the retentate or cake. Upper outlet is the permeate or filtrate.",
+            );
+            return;
+        }
+    }
     if matches!(kind, Kind::Column | Kind::Separator) {
         let mut on = spec.product.is_some();
         if ui
@@ -370,6 +412,7 @@ fn composition(
                             0.
                         };
                     }
+                    s.concentration = false;
                     s.mix = if mole {
                         convert(fractions, false, data.mw)
                     } else {
@@ -377,6 +420,7 @@ fn composition(
                     };
                 }
                 if ui.small_button("Pure").clicked() {
+                    s.concentration = false;
                     s.mix = [0.; N];
                     s.mix[k] = 1.;
                 }
@@ -605,6 +649,13 @@ impl App {
         let ins = self.p.inputs(i);
         let out = self.p.output(i);
         let outputs = self.p.outputs(i);
+        if let Some(steps) = cake_steps(&self.p, &self.r, i) {
+            heading(ui, "Solids recovery");
+            for (n, step) in steps.iter().enumerate() {
+                ui.label(format!("{}.  {step}", n + 1));
+                ui.add_space(3.);
+            }
+        }
         heading(ui, "Steady-state balance");
         ui.label("Total mass in = total mass out");
         ui.label("Component flow = flow × mass fraction");
@@ -827,8 +878,22 @@ fn stream_controls(
     composition(ui, s, state, feed, search, names, data);
     if let Some(w) = if feed { Some(s.mix) } else { state.mix } {
         ui.collapsing("Density & mass concentrations", |ui| {
-            let rho = data.density(w);
+            let rho = s.density(data, w);
             selector(ui, DENSITY, &mut display.density);
+            if feed {
+                let balance = names.iter().position(|n| n == "Water").unwrap_or(0);
+                let mut on = s.density.is_some();
+                if ui.checkbox(&mut on, "Measured mixture density").changed() {
+                    s.set_density(data, on.then_some(rho), balance);
+                }
+                if let Some(mut value) = s.density {
+                    let before = value;
+                    number(ui, &mut value, scale(DENSITY, display.density).1, 1e-3, 1e6);
+                    if value != before {
+                        s.set_density(data, Some(value), balance);
+                    }
+                }
+            }
             let density = |x| quantity(DENSITY, display.density, x);
             ui.strong(format!("Mixture   {}", density(rho)));
             for (name, fraction) in names.iter().zip(w) {
