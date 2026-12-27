@@ -240,7 +240,10 @@ impl App {
                             .range(0.0..=1e5),
                     );
                 });
-                if ready {
+                if !self.r.failed() && self.r.states.iter().any(|x| x.pressure.is_some()) {
+                    if !ready {
+                        ui.label("Only solved paths checked");
+                    }
                     let flags: Vec<_> = self
                         .r
                         .states
@@ -483,11 +486,17 @@ impl App {
                         .on_hover_text(
                             "Solve component flows without pressure or temperature inputs",
                         );
-                    ui.strong(format!(
-                        "{}{}     /     Steady state",
-                        self.title(),
-                        if self.dirty { " *" } else { "" }
-                    ));
+                    ui.add(
+                        Label::new(
+                            RichText::new(format!(
+                                "{}{}     /     Steady state",
+                                self.title(),
+                                if self.dirty { " *" } else { "" }
+                            ))
+                            .strong(),
+                        )
+                        .truncate(),
+                    );
                 });
                 ui.add_space(3.);
                 ui.horizontal_wrapped(|ui| {

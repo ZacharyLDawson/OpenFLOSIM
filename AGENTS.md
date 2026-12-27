@@ -4,8 +4,11 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 
 - Preserve older .ofsim projects through serde defaults and aliases. Keep both product ports distinct in splitters, separators and columns.
 - Snap nearby connected ports within 12 screen pixels by default. Respect the user threshold and Alt override. Only physical pipe elevation contributes to pressure.
-- Keep solved products visible above balance errors. Test the four ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
+- Keep solved products visible above balance errors. Test the five ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
 - Explain the scope of series hydraulics, column shortcuts and tank inventory projections in the model guide.
+
+- Keep the executable and window icons in sync with app_icon.png. Use Cargo package metadata in the title and ribbon.
+- Test independent hydraulic paths, recycle closure, unit conversion and Unicode PDF text. Never report a synthetic recycle feed pressure as a solved value.
 
 ## Learning and physics
 
@@ -20,5 +23,5 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 
 - Start with new, open, recent .ofsim projects and a worked example. Provide a classic top toolbar, left project tree and equipment palette, central white 2D flowsheet with optional snap grid and a docked property inspector on the right.
 - Use tagged equipment, draggable ports, orthogonal editable routes, loose ends, pan and zoom, optional stream labels and pinned result tables. Keep unfinished drawings quiet until Check or Run. Bottom alarm list should show time, severity, tag, actionable message, jump to the problem and resolved history.
-- Share process data across PFD (default), BFD and P&ID. Preserve separate layouts. Support block grouping, piping details, instrument symbols and control connections. Export each view as PDF. Never invent controls or imply engineering certification.
+- Share process data across PFD (default), BFD and P&ID. Keep equipment positions, loose ends and bends synchronized. Preserve per-view notes. Support block grouping, piping details, instrument symbols and control connections. Export each view as PDF. Never invent controls or imply engineering certification.
 - Keep GitHub main in sync through tested milestones when authorized. Commit Cargo.lock. Exclude build products and credentials. Run cargo fmt, cargo test and cargo build --release and smoke-test the Windows executable.

@@ -244,7 +244,8 @@ pub fn route(p: &Project, j: usize, v: usize) -> Vec<Pos2> {
         let b = Pos2::from(s.end[v]);
         return vec![a, pos2(b.x, a.y), b];
     };
-    let ins = p.inputs(i);
+    let mut ins = p.inputs(i);
+    ins.sort_by_key(|k| p.streams[*k].role != LineRole::Recycle);
     let index = ins.iter().position(|x| *x == j).unwrap();
     let mut b = port(p, i, v, false);
     if ins.len() > 1 {
@@ -271,10 +272,14 @@ pub fn route(p: &Project, j: usize, v: usize) -> Vec<Pos2> {
     vec![a, pos2(x, a.y), pos2(x, b.y), b]
 }
 pub fn flow(s: &Stream, v: f64) -> String {
-    if s.hourly {
+    if s.rate_index() == 1 {
         format!("{:.2} kg/h", v * 3600.)
     } else {
-        format!("{v:.3} kg/s")
+        if s.rate_index() < MASS.len() {
+            s.total_flow(Data::default(), None, v)
+        } else {
+            format!("{v:.3} kg/s")
+        }
     }
 }
 pub fn temperature(s: &Stream, v: f64) -> String {
@@ -333,7 +338,7 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         };
         let state = r.states.get(j).copied().unwrap_or_default();
         let title = if v == 2 {
-            let k = s.pipe.units[1].min(4);
+            let k = s.pipe.units[1].min(METRES.len() - 1);
             let diameter = s.pipe.diameter / 1000. / METRES[k];
             let bore = format!("{diameter:.5}");
             format!(
@@ -359,7 +364,7 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         if v == 2 {
             d.instrumentation(s, mid);
             if s.pipe.rise != 0. {
-                let k = s.pipe.units[3].min(4);
+                let k = s.pipe.units[3].min(METRES.len() - 1);
                 d.text(
                     mid - vec2(0., height + 17.),
                     format!("Rise {:+.3} {}", s.pipe.rise / METRES[k], LENGTH_UNITS[k]),
@@ -370,7 +375,7 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         }
         if v == 0 && !r.failed() {
             let values = [
-                state.mass.map(|x| flow(s, x)),
+                state.mass.map(|x| s.total_flow(p.data, state.mix, x)),
                 state.temp.map(|x| temperature(s, x)),
             ];
             if s.pin {
@@ -539,4 +544,19 @@ fn snaps_nearby_ports_only() {
     level(&mut p, 3, 2, 12.);
     assert_eq!(p.units[3].pos[2][1], 285.);
     assert_eq!(p.streams[2].pipe.rise, 0.);
+}
+
+#[test]
+fn linked_views_keep_routes() {
+    let mut p = Project::pump_example();
+    p.units[0].pos[1][1] = 123.;
+    p.units[1].pos[1][1] = 123.;
+    p.streams[0].bend[1] = Some(206.);
+    sync_geometry(&mut p, 1);
+    for v in 0..3 {
+        assert_eq!(route(&p, 0, v), route(&p, 0, 1));
+        assert!(route(&p, 0, v).iter().all(|xy| xy.y == 123.));
+    }
+    assert_eq!(p.streams[0].pipe.rise, 0.);
+    assert_eq!(p.streams[1].pipe.rise, 4.);
 }

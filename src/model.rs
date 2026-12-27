@@ -1,4 +1,6 @@
 mod hydraulics;
+mod units;
+pub use units::*;
 mod recycle;
 #[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum LineRole {
@@ -10,8 +12,12 @@ pub enum LineRole {
 }
 use serde::{Deserialize, Serialize};
 
-pub const LENGTH_UNITS: [&str; 5] = ["m", "mm", "cm", "ft", "in"];
-pub const METRES: [f64; 5] = [1., 0.001, 0.01, 0.3048, 0.0254];
+pub const LENGTH_UNITS: [&str; 11] = [
+    "m", "mm", "cm", "ft", "in", "km", "µm", "yd", "mi", "mil", "nm",
+];
+pub const METRES: [f64; 11] = [
+    1., 0.001, 0.01, 0.3048, 0.0254, 1000., 1e-6, 0.9144, 1609.344, 0.0000254, 1e-9,
+];
 fn pipe_units() -> [usize; 4] {
     [0, 1, 1, 0]
 }
@@ -157,6 +163,8 @@ impl Default for Pipe {
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Stream {
     #[serde(default)]
+    pub flow_unit: Option<usize>,
+    #[serde(default)]
     pub role: LineRole,
     #[serde(default)]
     pub kelvin: bool,
@@ -247,6 +255,8 @@ pub struct Note {
 #[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 pub struct Project {
     #[serde(default)]
+    pub display: DisplayUnits,
+    #[serde(default)]
     pub mass_only: bool,
     #[serde(default)]
     pub data: Data,
@@ -293,6 +303,7 @@ impl Project {
         let lower = self.units[from].kind.products() == 2
             && self.streams.iter().any(|s| s.from == from && !s.lower);
         self.streams.push(Stream {
+            flow_unit: None,
             role: LineRole::Process,
             kelvin: false,
             lower,
@@ -340,6 +351,7 @@ impl Project {
                     if self.units[s.from].kind != Kind::Feed {
                         s.mix = saved.mix;
                         s.hourly = saved.hourly;
+                        s.flow_unit = saved.flow_unit;
                         s.mole = saved.mole;
                         s.mass = saved.mass;
                         s.temp = saved.temp;
@@ -511,9 +523,9 @@ pub fn solve(p: &Project) -> Solution {
     {
         return recycle::iterate(p);
     }
-    forward(p)
+    forward(p, true)
 }
-fn forward(p: &Project) -> Solution {
+fn forward(p: &Project, report_pressure: bool) -> Solution {
     use Item::*;
     let mut r = Solution::default();
     if !p.valid() {
@@ -776,6 +788,9 @@ fn forward(p: &Project) -> Solution {
     }
     for (j, state) in r.states.iter().enumerate() {
         let msg = match state.mass {
+            None if state.mix.is_none() => {
+                "Check upstream flows. For a loop, set the returning line to Recycle."
+            }
             None => "Specify another flow to close the mass balance.",
             Some(m) if m <= 0. || !m.is_finite() => {
                 "Inputs imply zero or reversed flow. Check flow specifications."
@@ -823,7 +838,9 @@ fn forward(p: &Project) -> Solution {
         }
         return r;
     }
-    hydraulics::calculate(p, &mut r);
+    if report_pressure {
+        hydraulics::calculate(p, &mut r);
+    }
     if r.failed() {
         return r;
     }

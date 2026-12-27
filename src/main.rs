@@ -106,6 +106,7 @@ struct App {
     calc: bool,
     search: String,
     pending: Option<Action>,
+    snapshot: Project,
     undo: Vec<Project>,
     redo: Vec<Project>,
     editing: bool,
@@ -187,6 +188,7 @@ impl App {
     fn start(&mut self, mut p: Project, path: Option<PathBuf>) {
         sync_geometry(&mut p, 0);
         *self = Self {
+            snapshot: p.clone(),
             p,
             path,
             active: true,
@@ -264,7 +266,7 @@ impl App {
             ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 6.)), 0., BLUE);
             ui.allocate_new_ui(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 500.) / 2.).max(20.)))), |ui| {
                 ui.label(RichText::new("OpenFLOSIM").size(36.).strong().color(INK));
-                ui.label(RichText::new("Chemical process simulator").size(17.).color(TEAL));
+                ui.label(RichText::new(concat!("Chemical process simulator    /    v",env!("CARGO_PKG_VERSION"))).size(17.).color(TEAL));
                 ui.add_space(24.);
                 ui.separator();
                 ui.add_space(14.);
@@ -289,7 +291,7 @@ impl App {
                                     _ => {
                                         self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),_=>Project::example()}, None);
                                         self.selected = Some(Item::Unit(if i==2{2}else{1}));
-                                        self.run(true);
+                                        self.run(true);self.snapshot.clone_from(&self.p);
                                     }
                                 }
                             }
@@ -326,7 +328,7 @@ impl App {
                         if response.clicked() {
                             self.start(p, None);
                             self.selected = Some(Item::Unit(2));
-                            self.run(true);
+                            self.run(true);self.snapshot.clone_from(&self.p);
                         }
                     });
                 });
@@ -574,7 +576,7 @@ impl App {
                 if !self.r.failed() && !self.r.states.is_empty(){
                     let mut focus=None;
                     Grid::new("results").striped(true).spacing(vec2(17.,2.)).show(ui,|ui|{
-                        let headers:&[&str]=if self.p.mass_only{&["Stream","Destination","Total flow","Component flows","Composition by mass"]}else{&["Stream","Destination","Mass flow","Temperature","Pressure","Enthalpy flow","Velocity","Composition by mass"]};
+                        let headers:&[&str]=if self.p.mass_only{&["Stream","Destination","Total flow","Component flows","Composition by mass"]}else{&["Stream","Destination","Total flow","Temperature","Pressure","Enthalpy flow","Velocity","Composition by mass"]};
                         for &t in headers{
                             ui.strong(t);
                         }
@@ -585,14 +587,14 @@ impl App {
                             let Some(x)=self.r.states.get(j) else{continue};
                             if ui.link(&s.tag).clicked(){focus=Some(Item::Stream(j));}
                             ui.label(&self.p.units[dest].tag);
-                            ui.colored_label(TEAL,x.mass.map(|m|flow(s,m)).unwrap_or_default());
+                            ui.colored_label(TEAL,x.mass.map(|m|s.total_flow(self.p.data,x.mix,m)).unwrap_or_default());
                             if self.p.mass_only{
                                 let w=x.mix.unwrap();
                                 ui.label((0..4).filter(|k|w[*k]>0.).map(|k|format!("{} {}",FLUIDS[k],flow(s,w[k]*x.mass.unwrap()))).collect::<Vec<_>>().join(" / "));
                             }else{
                             ui.colored_label(TEAL,x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"Unknown".into()));
-                            ui.label(x.pressure.map(|p|format!("{p:.2} kPa abs")).unwrap_or_default());
-                            ui.label(x.heat().map(|q|format!("{q:.2} kW")).unwrap_or_default());
+                            ui.label(x.pressure.map(|p|format!("{} abs",quantity(PRESSURE,self.p.display.pressure,p))).unwrap_or_default());
+                            ui.label(x.heat().map(|q|quantity(POWER,self.p.display.duty,q)).unwrap_or_default());
                             ui.label(if x.pressure.is_some(){format!("{:.2} m/s",x.velocity)}else{"Unavailable".into()});}
                             if let Some(w)=x.mix{
                                 ui.label((0..4).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",FLUIDS[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
@@ -743,7 +745,11 @@ impl App {
                     let path = route(&self.p, j, v);
                     let item = Item::Stream(j);
                     let selected = self.selected == Some(item);
-                    let bad = self.r.issues.iter().any(|e| e.targets.contains(&item));
+                    let bad = self
+                        .r
+                        .issues
+                        .iter()
+                        .any(|e| !e.warning && e.targets.contains(&item));
                     if selected || bad {
                         painter.add(Shape::line(
                             path.iter().map(|p| screen(*p)).collect(),
@@ -782,7 +788,11 @@ impl App {
                     let center = Pos2::from(u.pos[v]);
                     let area = Rect::from_center_size(screen(center), vec2(98., 86.) * z);
                     let item = Item::Unit(i);
-                    let bad = self.r.issues.iter().any(|e| e.targets.contains(&item));
+                    let bad = self
+                        .r
+                        .issues
+                        .iter()
+                        .any(|e| !e.warning && e.targets.contains(&item));
                     if self.selected == Some(item) || bad {
                         painter.rect_stroke(
                             area,
@@ -963,6 +973,7 @@ impl App {
             dst.push(self.p.clone());
             self.p = data;
             self.restored = true;
+            self.snapshot.clone_from(&self.p);
             self.wire = None;
             self.editing = false;
             self.place = None;
@@ -1035,7 +1046,7 @@ impl eframe::App for App {
             self.save(false);
         }
         let previous_settings = self.settings();
-        let before = self.p.clone();
+
         self.restored = false;
         if !ctx.wants_keyboard_input() {
             if ctx.input_mut(|i| {
@@ -1072,10 +1083,10 @@ impl eframe::App for App {
         self.inspector(ctx);
         self.canvas(ctx);
         self.fluid_data(ctx);
-        if self.p != before {
+        if self.p != self.snapshot {
             sync_geometry(&mut self.p, self.view);
             if !self.editing {
-                self.undo.push(before);
+                self.undo.push(std::mem::take(&mut self.snapshot));
                 if self.undo.len() > 100 {
                     self.undo.remove(0);
                 }
@@ -1089,6 +1100,7 @@ impl eframe::App for App {
             } else {
                 self.r = Solution::default();
             }
+            self.snapshot.clone_from(&self.p);
             ctx.request_repaint();
         }
         if !ctx.input(|i| i.pointer.primary_down()) {
@@ -1156,9 +1168,12 @@ mod tests {
         let r = solve(&loaded);
         assert!(!r.failed());
         for v in 0..3 {
-            let pdf = pdf::render(&diagram(&loaded, &r, v, true), v, "Water mixer");
+            let pdf = pdf::render(&diagram(&loaded, &r, v, true), v, "Δp · 25 °C · m³ · µm");
             assert!(pdf.starts_with(b"%PDF-"));
             let text = String::from_utf8_lossy(&pdf);
+            for code in ["<0394>", "<00B0>", "<00B3>", "<00B5>"] {
+                assert!(text.contains(code), "{code}");
+            }
             assert_eq!(text.contains("FV-101"), v == 2);
             assert_eq!(text.contains("Pressure check"), v == 2);
             assert_eq!(text.contains("Water feeds"), v == 1);

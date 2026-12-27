@@ -9,6 +9,7 @@ Each example opens with the solver running. Change an input to recalculate, or u
 | Example | What to try |
 | --- | --- |
 | Methanol worksheet | Split 1,500 kg/h of 40 wt % methanol and 60 wt % water. Recover 95% of the methanol overhead at 92 wt % purity. The overhead flow is 619.57 kg/h. Bottoms contain 30.00 kg/h of methanol and 850.43 kg/h of water. |
+| Recycle & purge | A 1 kg/s fresh feed mixes with 1 kg/s of recycle. A 0.5 kg/s bypass rejoins the heated branch. The purge leaves at 1 kg/s and 30 °C. |
 | Water mixer | Combine 2 kg/s at 20 °C with 1 kg/s at 80 °C. The outlet is 3 kg/s at 40 °C. Increase the cold feed to 3 kg/s and the outlet becomes 4 kg/s at 35 °C. |
 | Pump and valve | Change the pump pressure rise, pipe bore or elevation. Watch the flow change against a fixed outlet pressure. |
 | Distillation | Start with 40 mass % benzene and 60 mass % toluene. Compare product compositions as you change the ideal stage count and benzene recovery. |
@@ -30,9 +31,21 @@ In the full model, pressure warnings preserve independently specified mass flows
 
 Use Ctrl+Z to undo and Ctrl+Y or Ctrl+Shift+Z to redo. Removing equipment preserves disconnected feed and outlet compositions. Reconnecting a feed restores its specifications. Solving recalculates the product compositions from the new connections.
 
-The PFD, BFD and P&ID views share one process and keep separate layouts. Give related units a common BFD group name. In P&ID, enter stream instrument and valve tags, add a signal line, or use **Flowsheet → Add note**. Drag notes to move them. The inspector controls leader arrows.
+PFD, BFD and P&ID share equipment positions, pipe bends and endpoints. Notes stay in their own view. Older files use the PFD geometry when opened. Save a copy to retain previous independent layouts. Give related units a common BFD group name. In P&ID, enter stream instrument and valve tags, add a signal line, or use **Flowsheet → Add note**. Drag notes to move them. The inspector controls leader arrows.
 
-**Customize** controls tree navigation, automatic leveling and fluid assumptions. Nearby ports align within 12 screen pixels by default. Hold Alt to bypass snapping. **View** controls the grid, grid snapping and scale bar. Enter physical dimensions and signed elevation in **Pipe details** using m, mm, cm, ft or in. Moving a symbol changes only the drawing.
+**Customize** controls tree navigation, automatic leveling and fluid assumptions. Nearby ports align within 12 screen pixels by default. Hold Alt to bypass snapping. **View** controls the grid, grid snapping and scale bar. Enter physical dimensions and signed elevation in **Pipe details** using the adjacent unit selectors. Moving a symbol changes only the drawing.
+
+## Recycle, purge and bypass
+
+Select a stream and change **Line type**. Use a splitter to send a **Purge** to an outlet or a **Bypass** around equipment to a mixer. The splitter sets the fraction. Mark the line returning upstream as **Recycle** and leave its flow and temperature calculated. Open **Recycle & purge** and select **Stream workbook** to see every branch.
+
+The steady-state solver iterates return flow, composition and available temperature for up to 512 passes. A slowly converging loop can reach this limit. Loop pressures and dependent pressures are unavailable. Other paths can still report hydraulic results.
+
+## Units
+
+Choose a flow unit per stream. Liquid volume uses the current mixture density and molar flow uses component molecular weights. Specify feed composition before entering L/hr or mol/h. Subsequent property changes preserve the specified mass flow. Component balances and CSV exports use labeled mass units.
+
+Select **Density & concentrations** on a stream for component mass per liquid volume, including g/L and g/cm³. **Customize → Fluid data** supports alternative density, heat capacity and viscosity units. Pressure and heat duty selectors apply across a project. PDF exports embed Ubuntu Light for Unicode labels. Unsupported glyphs appear as code points.
 
 ## Models and limits
 

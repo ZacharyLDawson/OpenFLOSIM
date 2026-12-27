@@ -4,7 +4,7 @@ impl Project {
         use Kind::*;
         let mut p = Self::default();
         for (kind, x, y) in [
-            (Feed, 70., 260.),
+            (Feed, 70., 296.),
             (Mixer, 260., 278.),
             (Splitter, 450., 278.),
             (HeatExchanger, 650., 200.),
@@ -42,6 +42,38 @@ pub(super) fn iterate(p: &Project) -> Solution {
     let mut q = p.clone();
     let n = p.streams.len();
     let mut cuts = vec![];
+    // Require a real return path before introducing a temporary source.
+    for (j, s) in p
+        .streams
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.role == LineRole::Recycle)
+    {
+        let Some(dest) = s.to else { continue };
+        let mut pending = vec![dest];
+        let mut seen = vec![false; p.units.len()];
+        while let Some(i) = pending.pop() {
+            if seen[i] {
+                continue;
+            }
+            seen[i] = true;
+            pending.extend(
+                p.streams
+                    .iter()
+                    .filter(|x| x.from == i)
+                    .filter_map(|x| x.to),
+            );
+        }
+        if !seen[s.from] {
+            let mut r = Solution::default();
+            r.issue(
+                vec![Item::Stream(j)],
+                "A recycle must return upstream. Connect the loop or choose Process.",
+                false,
+            );
+            return r;
+        }
+    }
     let seed = p
         .streams
         .iter()
@@ -66,7 +98,7 @@ pub(super) fn iterate(p: &Project) -> Solution {
     }
     let targets = || cuts.iter().copied().map(Item::Stream).collect();
     for step in 1..=512 {
-        let mut r = forward(&q);
+        let mut r = forward(&q, false);
         r.states.truncate(n);
         for issue in &mut r.issues {
             for t in &mut issue.targets {
@@ -107,12 +139,6 @@ pub(super) fn iterate(p: &Project) -> Solution {
             // Recalculate pressures on the original graph. No synthetic supply
             // pressure should escape into results downstream of a loop.
             if !p.mass_only {
-                for x in &mut r.states {
-                    x.pressure = None;
-                    x.loss = 0.;
-                    x.shaft = 0.;
-                    x.velocity = 0.;
-                }
                 hydraulics::calculate(p, &mut r);
                 r.issue(targets(),&format!("Recycle converged in {step} iterations. Loop pressure and dependent pressures require a network model and are unavailable."),true);
                 if r.balance.is_some() {

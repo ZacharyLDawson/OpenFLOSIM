@@ -1,0 +1,165 @@
+use super::*;
+// Factors multiply the internal value to get a display value.
+pub type Scales = &'static [(&'static str, f64)];
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayUnits {
+    pub pressure: usize,
+    pub density: usize,
+    pub cp: usize,
+    pub viscosity: usize,
+    pub duty: usize,
+}
+pub const PRESSURE: Scales = &[
+    ("kPa", 1.),
+    ("Pa", 1000.),
+    ("MPa", 0.001),
+    ("bar", 0.01),
+    ("mbar", 10.),
+    ("atm", 1. / 101.325),
+    ("psi", 1. / 6.894757293),
+    ("Torr", 760. / 101.325),
+    ("mmHg", 1. / 0.133322387415),
+    ("inHg", 1. / 3.386389),
+    ("kgf/cm²", 1. / 98.0665),
+    ("mH₂O", 1. / 9.80665),
+    ("hPa", 10.),
+];
+pub const DENSITY: Scales = &[
+    ("kg/m³", 1.),
+    ("g/L", 1.),
+    ("g/cm³", 0.001),
+    ("g/mL", 0.001),
+    ("kg/L", 0.001),
+    ("mg/L", 1000.),
+    ("mg/mL", 1.),
+    ("lb/ft³", 0.028316846592 / 0.45359237),
+    ("lb/US gal", 0.003785411784 / 0.45359237),
+    ("g/m³", 1000.),
+];
+pub const HEAT_CAP: Scales = &[
+    ("kJ/(kg K)", 1.),
+    ("J/(kg K)", 1000.),
+    ("J/(g K)", 1.),
+    ("cal/(g K)", 1. / 4.184),
+    ("kcal/(kg K)", 1. / 4.184),
+];
+pub const VISCOSITY: Scales = &[
+    ("mPa s", 1.),
+    ("Pa s", 0.001),
+    ("cP", 1.),
+    ("P", 0.01),
+    ("µPa s", 1000.),
+];
+pub const POWER: Scales = &[
+    ("kW", 1.),
+    ("W", 1000.),
+    ("MW", 0.001),
+    ("kJ/h", 3600.),
+    ("MJ/h", 3.6),
+    ("kcal/h", 3600. / 4.184),
+    ("BTU/h", 3600. / 1.05505585262),
+    ("hp", 1. / 0.745699872),
+];
+pub const MASS: Scales = &[
+    ("kg/s", 1.),
+    ("kg/h", 3600.),
+    ("kg/min", 60.),
+    ("kg/day", 86400.),
+    ("g/s", 1000.),
+    ("g/min", 60000.),
+    ("g/h", 3600000.),
+    ("mg/s", 1e6),
+    ("t/h", 3.6),
+    ("t/day", 86.4),
+    ("lb/s", 1. / 0.45359237),
+    ("lb/min", 60. / 0.45359237),
+    ("lb/h", 3600. / 0.45359237),
+];
+pub const VOLUME: Scales = &[
+    ("L/hr", 3600000.),
+    ("L/min", 60000.),
+    ("L/s", 1000.),
+    ("mL/s", 1e6),
+    ("mL/min", 6e7),
+    ("mL/h", 3.6e9),
+    ("m³/s", 1.),
+    ("m³/min", 60.),
+    ("m³/h", 3600.),
+    ("m³/day", 86400.),
+    ("US gal/min", 60. / 0.003785411784),
+    ("US gal/h", 3600. / 0.003785411784),
+    ("ft³/min", 60. / 0.028316846592),
+    ("ft³/h", 3600. / 0.028316846592),
+    ("bbl/day", 86400. / 0.158987294928),
+];
+pub const MOLAR: Scales = &[
+    ("mol/s", 1000.),
+    ("mol/min", 60000.),
+    ("mol/h", 3600000.),
+    ("kmol/s", 1.),
+    ("kmol/min", 60.),
+    ("kmol/h", 3600.),
+    ("kmol/day", 86400.),
+];
+pub fn scale(table: Scales, i: usize) -> (&'static str, f64) {
+    table.get(i).copied().unwrap_or(table[0])
+}
+pub fn quantity(table: Scales, i: usize, x: f64) -> String {
+    let (unit, f) = scale(table, i);
+    let v = x * f;
+    if v.abs() >= 1e7 || (v != 0. && v.abs() < 0.001) {
+        format!("{v:.4e} {unit}")
+    } else {
+        format!("{v:.4} {unit}")
+    }
+}
+impl Stream {
+    pub fn rate_index(&self) -> usize {
+        self.flow_unit.unwrap_or(self.hourly as usize)
+    }
+    pub fn total_flow(&self, data: Data, w: Option<Mix>, m: f64) -> String {
+        let (label, f) = rate_scale(self.rate_index(), data, w);
+        let v = m * f;
+        if v.abs() < 0.001 || v.abs() >= 1e7 {
+            format!("{v:.4e} {label}")
+        } else {
+            format!("{v:.3} {label}")
+        }
+    }
+}
+pub fn rate_scale(i: usize, data: Data, w: Option<Mix>) -> (&'static str, f64) {
+    if i < MASS.len() || w.is_none() {
+        return scale(MASS, i);
+    }
+    let w = w.unwrap();
+    let i = i - MASS.len();
+    if let Some(&(u, f)) = VOLUME.get(i) {
+        return (u, f / data.density(w));
+    }
+    let Some(&(u, f)) = MOLAR.get(i - VOLUME.len()) else {
+        return MASS[0];
+    };
+    (u, f * w.iter().zip(MW).map(|(x, m)| x / m).sum::<f64>())
+}
+#[test]
+fn conversions() {
+    assert!(close(scale(PRESSURE, 5).1 * 101.325, 1.));
+    assert!(close(scale(DENSITY, 2).1 * 997., 0.997));
+    let w = Some([1., 0., 0., 0.]);
+    assert!(close(
+        rate_scale(MASS.len(), Data::default(), w).1 * 0.997,
+        3600.
+    ));
+    assert!(close(
+        rate_scale(MASS.len() + VOLUME.len(), Data::default(), w).1 * MW[0],
+        1000.
+    ));
+    for table in [
+        MASS, VOLUME, MOLAR, PRESSURE, DENSITY, POWER, HEAT_CAP, VISCOSITY,
+    ] {
+        for (_, f) in table {
+            assert!(*f > 0. && close(13.7 * f / f, 13.7));
+        }
+    }
+}

@@ -10,14 +10,65 @@ fn color(c: Color32) -> String {
         c.b() as f32 / 255.
     )
 }
-fn escape(t: &str) -> String {
-    t.replace('°', " deg ")
-        .chars()
-        .map(|c| if c.is_ascii_graphic() { c } else { ' ' })
-        .collect::<String>()
-        .replace('\\', "\\\\")
-        .replace('(', "\\(")
-        .replace(')', "\\)")
+// Keep simple ASCII labels compact. Use embedded TrueType glyph IDs for
+// Unicode and a ToUnicode CMap so engineering symbols survive copy/paste.
+#[derive(Default)]
+struct Glyphs(std::collections::BTreeMap<u16, char>);
+impl Glyphs {
+    fn encode(&mut self, t: &str) -> (&'static str, String) {
+        if t.is_ascii() {
+            return (
+                "F",
+                format!(
+                    "({})",
+                    t.replace('\\', "\\\\")
+                        .replace('(', "\\(")
+                        .replace(')', "\\)")
+                ),
+            );
+        }
+        let face = ttf_parser::Face::parse(epaint_default_fonts::UBUNTU_LIGHT, 0).unwrap();
+        let mut out = String::from("<");
+        for c in t.chars() {
+            let text = if face.glyph_index(c).is_some() {
+                c.to_string()
+            } else {
+                format!("[U+{:04X}]", c as u32)
+            };
+            for ch in text.chars() {
+                let id = face.glyph_index(ch).unwrap().0;
+                self.0.insert(id, ch);
+                write!(out, "{id:04X}").unwrap();
+            }
+        }
+        out.push('>');
+        ("U", out)
+    }
+    fn objects(&self) -> Vec<String> {
+        let face = ttf_parser::Face::parse(epaint_default_fonts::UBUNTU_LIGHT, 0).unwrap();
+        let mut widths = String::new();
+        let mut map=String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /OpenFLOSIM def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
+        for group in self.0.iter().collect::<Vec<_>>().chunks(100) {
+            writeln!(map, "{} beginbfchar", group.len()).unwrap();
+            for &(&id, &ch) in group {
+                let w = face.glyph_hor_advance(ttf_parser::GlyphId(id)).unwrap() as f32 * 1000.
+                    / face.units_per_em() as f32;
+                write!(widths, "{id} [{w:.2}] ").unwrap();
+                write!(map, "<{id:04X}> <").unwrap();
+                for unit in ch.encode_utf16(&mut [0; 2]) {
+                    write!(map, "{unit:04X}").unwrap();
+                }
+                map.push_str(">\n");
+            }
+            map.push_str("endbfchar\n");
+        }
+        map.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend end\n");
+        vec![
+ "<< /Type /Font /Subtype /Type0 /BaseFont /Ubuntu-Light /Encoding /Identity-H /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>".into(),
+ format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Ubuntu-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /CIDToGIDMap /Identity /FontDescriptor 9 0 R /W [{widths}] >>"),
+ format!("<< /Length {} >>\nstream\n{map}endstream",map.len()),
+ "<< /Type /FontDescriptor /FontName /Ubuntu-Light /Flags 32 /FontBBox [-500 -500 1500 1200] /ItalicAngle 0 /Ascent 930 /Descent -230 /CapHeight 700 /StemV 70 /FontFile2 10 0 R >>".into()]
+    }
 }
 pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
     let bounds = d.bounds();
@@ -26,11 +77,15 @@ pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
         let v = (p - bounds.center()) * scale;
         (421. + v.x, 300. - v.y)
     };
+    let mut glyphs = Glyphs::default();
+    let (font, footer) = glyphs.encode(&format!(
+        "{title}    |    Steady state    |    Educational drawing"
+    ));
     let mut stream = format!(
-        "{} rg 26 538 790 2 re f BT /F 18 Tf 26 554 Td (OpenFLOSIM    /    {}) Tj ET BT /F 11 Tf 26 29 Td ({}    |    Steady state    |    Educational drawing) Tj ET\n",
+        "{} rg 26 538 790 2 re f BT /F 18 Tf 26 554 Td (OpenFLOSIM    /    {}) Tj ET BT /{font} 11 Tf 26 29 Td {footer} Tj ET\n",
         color(INK),
         VIEWS[view],
-        escape(title)
+
     );
     for m in &d.0 {
         match m {
@@ -57,8 +112,8 @@ pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
             Mark::Label(p, t, s, c) => {
                 let (x, y) = map(*p);
                 let size = s * scale;
+                let (font, text) = glyphs.encode(t);
                 let width = t
-                    .replace('°', " deg ")
                     .chars()
                     .map(|c| match c {
                         ' ' | '.' | 'i' | 'l' => 0.25,
@@ -69,34 +124,45 @@ pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
                     * size;
                 writeln!(
                     stream,
-                    "{} rg BT /F {size:.3} Tf {:.3} {:.3} Td ({}) Tj ET",
+                    "{} rg BT /{font} {size:.3} Tf {:.3} {:.3} Td {text} Tj ET",
                     color(*c),
                     x - width / 2.,
                     y - size * 0.35,
-                    escape(t)
                 )
                 .unwrap();
             }
         }
     }
-    let mut pdf = String::from("%PDF-1.4\n");
-    let mut xref = String::from("xref\n0 6\n0000000000 65535 f \n");
-    let objects = [
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    use std::io::Write as _;
+    let mut xref = String::from("xref\n0 11\n0000000000 65535 f \n");
+    let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F 4 0 R /U 6 0 R >> >> /Contents 5 0 R >>".into(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
         format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
     ];
+    objects.extend(glyphs.objects());
     for (i, obj) in objects.iter().enumerate() {
         writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
         writeln!(pdf, "{} 0 obj\n{obj}\nendobj", i + 1).unwrap();
     }
+    writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
+    let bytes = epaint_default_fonts::UBUNTU_LIGHT;
+    writeln!(
+        pdf,
+        "10 0 obj\n<< /Length {0} /Length1 {0} >>\nstream",
+        bytes.len()
+    )
+    .unwrap();
+    pdf.extend_from_slice(bytes);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
     let offset = pdf.len();
     write!(
         pdf,
-        "{xref}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF\n"
+        "{xref}trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF\n"
     )
     .unwrap();
-    pdf.into_bytes()
+    pdf
 }

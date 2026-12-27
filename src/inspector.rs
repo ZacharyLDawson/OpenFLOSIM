@@ -16,7 +16,7 @@ fn pipe(ui: &mut Ui, p: &mut Pipe) {
         ui.horizontal(|ui| {
             ui.add_sized([80., 22.], Label::new(label));
             let choice = &mut p.units[i];
-            let index = (*choice).min(4);
+            let index = (*choice).min(units.len() - 1);
             let factor = base / metres[index];
             let mut displayed = *x * factor;
             if ui
@@ -45,7 +45,92 @@ fn pipe(ui: &mut Ui, p: &mut Pipe) {
         "Positive elevation is uphill. Physical dimensions are independent of canvas position.",
     );
 }
-fn equipment(ui: &mut Ui, u: &mut Unit) {
+fn selector(ui: &mut Ui, units: Scales, index: &mut usize) {
+    ComboBox::from_id_salt(units[0].0)
+        .width(99.)
+        .selected_text(scale(units, *index).0)
+        .show_ui(ui, |ui| {
+            for (i, (unit, _)) in units.iter().enumerate() {
+                ui.selectable_value(index, i, *unit);
+            }
+        });
+}
+fn number(ui: &mut Ui, x: &mut f64, f: f64, min: f64, max: f64) {
+    let mut value = *x * f;
+    let speed = if value == 0. {
+        0.01 * f
+    } else {
+        (value.abs() * 0.003).max(1e-7)
+    };
+    if ui
+        .add_sized(
+            [112., 24.],
+            DragValue::new(&mut value)
+                .speed(speed)
+                .range(min * f..=max * f)
+                .max_decimals(10),
+        )
+        .changed()
+    {
+        *x = value / f;
+    }
+}
+fn measure(ui: &mut Ui, x: &mut f64, units: Scales, index: &mut usize, min: f64, max: f64) {
+    ui.horizontal(|ui| {
+        number(ui, x, scale(units, *index).1, min, max);
+        selector(ui, units, index);
+    });
+}
+fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool) {
+    let mix = if feed { Some(s.mix) } else { state.mix };
+    let mut fixed = s.mass.is_some();
+    ui.horizontal(|ui| {
+        ui.strong("Flow");
+        if ui.checkbox(&mut fixed, "Specified").changed() {
+            s.mass = fixed.then_some(state.mass.unwrap_or(1.));
+        }
+    });
+    let i = s.rate_index();
+    let (label, f) = rate_scale(i, data, mix);
+    ui.horizontal(|ui| {
+        if let Some(m) = &mut s.mass {
+            number(ui, m, f, 0., 1e9);
+        } else if let Some(m) = state.mass {
+            ui.colored_label(TEAL, format!("{:.6}", m * f));
+        } else {
+            ui.weak("Unknown");
+        }
+        ComboBox::from_id_salt("rate")
+            .width(106.)
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                let mut k = 0;
+                for (name, units) in [("Mass", MASS), ("Liquid volume", VOLUME), ("Amount", MOLAR)]
+                {
+                    ui.strong(name);
+                    for (unit, _) in units {
+                        if ui
+                            .add_enabled(
+                                k < MASS.len() || mix.is_some(),
+                                SelectableLabel::new(k == i, *unit),
+                            )
+                            .clicked()
+                        {
+                            s.flow_unit = Some(k);
+                            s.hourly = k == 1;
+                        }
+                        k += 1;
+                    }
+                }
+            });
+    });
+    if mix.is_none() {
+        ui.weak("Run for volume and molar units. Showing mass flow until composition is known.");
+    } else if i >= MASS.len() {
+        ui.weak("Converted using liquid composition. Specified mass flow stays fixed when properties change.");
+    }
+}
+fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits) {
     let spec = &mut u.spec;
     let kind = u.kind;
     if matches!(kind, Kind::Column | Kind::Separator) {
@@ -88,12 +173,7 @@ fn equipment(ui: &mut Ui, u: &mut Unit) {
                 Kind::Pump => "Pump pressure rise",
                 _ => "Pressure drop",
             });
-            ui.add(
-                DragValue::new(&mut spec.pressure)
-                    .speed(0.5)
-                    .suffix(" kPa")
-                    .range(0.0..=1e6),
-            );
+            measure(ui, &mut spec.pressure, PRESSURE, &mut d.pressure, 0., 1e6);
             if kind == Kind::Pump {
                 ui.add(Slider::new(&mut spec.efficiency, 0.01..=1.).text("Efficiency"));
             }
@@ -104,7 +184,8 @@ fn equipment(ui: &mut Ui, u: &mut Unit) {
                 spec.target = fixed.then_some(101.325);
             }
             if let Some(value) = &mut spec.target {
-                ui.add(DragValue::new(value).suffix(" kPa abs").range(0.001..=1e6));
+                ui.label("Absolute pressure");
+                measure(ui, value, PRESSURE, &mut d.pressure, 0.001, 1e6);
                 ui.weak(
                     "Leave flows unspecified on a single feed-to-outlet path to solve for flow.",
                 );
@@ -288,25 +369,30 @@ impl App {
             .show(ctx, |ui| {
                 ui.label("Constant liquid properties • defaults near 25 °C");
                 Grid::new("data").striped(true).show(ui, |ui| {
-                    for header in [
-                        "Component",
-                        "Cp kJ/(kg K)",
-                        "Density kg/m³",
-                        "Viscosity mPa s",
+                    let d = &mut self.p.display;
+                    ui.strong("Component");
+                    for (title, table, index) in [
+                        ("Heat capacity", HEAT_CAP, &mut d.cp),
+                        ("Density", DENSITY, &mut d.density),
+                        ("Viscosity", VISCOSITY, &mut d.viscosity),
                     ] {
-                        ui.strong(header);
+                        ui.vertical(|ui| {
+                            ui.strong(title);
+                            selector(ui, table, index);
+                        });
                     }
                     ui.end_row();
                     for (k, name) in FLUIDS.iter().enumerate() {
                         ui.label(*name);
-                        for x in [&mut data.cp[k], &mut data.rho[k], &mut data.mu[k]] {
-                            ui.add(
-                                DragValue::new(x)
-                                    .range(0.00001..=1e6)
-                                    .speed(0.01)
-                                    .max_decimals(6),
-                            );
-                        }
+                        number(ui, &mut data.cp[k], scale(HEAT_CAP, d.cp).1, 1e-5, 1e6);
+                        number(ui, &mut data.rho[k], scale(DENSITY, d.density).1, 1e-5, 1e6);
+                        number(
+                            ui,
+                            &mut data.mu[k],
+                            scale(VISCOSITY, d.viscosity).1,
+                            1e-5,
+                            1e6,
+                        );
                         ui.end_row();
                     }
                 });
@@ -371,7 +457,7 @@ impl App {
                             let u = &mut self.p.units[i];
                             let kind = u.kind;
                             heading(ui,&kind.label());
-                            if !self.p.mass_only || !matches!(kind,Kind::Feed|Kind::Outlet|Kind::Pump|Kind::Valve|Kind::Filter){equipment(ui,u);}
+                            if !self.p.mass_only || !matches!(kind,Kind::Feed|Kind::Outlet|Kind::Pump|Kind::Valve|Kind::Filter){equipment(ui,u,&mut self.p.display);}
                             if let Some(saved)=&u.detached{
                                 ui.label("Disconnected • retained composition");
                                 for (k,w) in saved.mix.iter().enumerate(){if *w>0.{ui.label(format!("{} {:.3} mass %",FLUIDS[k],100.*w));}}
@@ -382,7 +468,7 @@ impl App {
                             }
                             if kind == Kind::HeatExchanger {
                                 ui.label("Heat duty • negative for cooling");
-                                ui.add(DragValue::new(&mut u.duty).suffix(" kW").speed(1.).range(-1e9..=1e9));
+                                measure(ui,&mut u.duty,POWER,&mut self.p.display.duty,-1e9,1e9);
                             }
                             if kind == Kind::Tank {
                                 ui.label("Well-mixed, steady level, no accumulation.");
@@ -421,35 +507,7 @@ impl App {
                         self.r.states.get(j).copied().unwrap_or_default()
                     };
                     heading(ui, &format!("Stream   /   {}", s.tag));
-                    ComboBox::from_label("Line type").selected_text(format!("{:?}",s.role)).show_ui(ui,|ui|{
- for role in [LineRole::Process,LineRole::Recycle,LineRole::Purge,LineRole::Bypass]{ui.selectable_value(&mut s.role,role,format!("{role:?}"));}
- });
- match s.role {
- LineRole::Recycle=>{ui.weak("Return to an upstream mixer. Leave return flow and temperature calculated.");},
- LineRole::Purge=>{ui.weak("Route a splitter branch to an outlet. Set the fraction on the splitter.");},
- LineRole::Bypass=>{ui.weak("Route a splitter branch around equipment to a mixer.");},
- _=>{}
- }
-                    field(ui, "Flow", &mut s.mass, state.mass, &mut s.hourly,None, ["kg/s", "kg/h"], 3600., 0.);
-                    if !self.p.mass_only{field(ui, "Temperature", &mut s.temp, state.temp, &mut s.fahrenheit,Some(&mut s.kelvin), ["°C", "°F"], 1.8, 32.);}
-                    if !self.p.mass_only{if let Some(kpa)=state.pressure{
-                        ui.colored_label(TEAL,format!("Delivery   {kpa:.3} kPa abs"));
-                        ui.label(format!("Pipe Δp   {:.3} kPa   •   {:.3} m/s",state.loss,state.velocity));
-                        if state.shaft>0.{ui.label(format!("Shaft power   {:.4} kW",state.shaft));}
-                    }
-                    }ui.checkbox(&mut s.pin, "Pin results to flowsheet");
-                    if self.view == 2 {
-                        heading(ui, "P&ID symbols");
-                        ui.label("Valve tag");
-                        ui.add(TextEdit::singleline(&mut s.valve).char_limit(10).hint_text("e.g. FV-101"));
-                        ui.label("Instrument tag");
-                        ui.add(TextEdit::singleline(&mut s.instrument).char_limit(10).hint_text("e.g. FIC-101"));
-                        if !s.instrument.is_empty() && !s.valve.is_empty() {
-                            ui.checkbox(&mut s.signal, "Control signal to valve");
-                        }
-                        ui.weak("Tags add drawing symbols only. Clear a tag to remove its symbol.");
-                    }
-                    composition(ui, s, state, feed, &mut self.search);
+                    stream_controls(ui,s,state,feed,self.p.data,&mut self.p.display,self.p.mass_only,self.view,&mut self.search);
                     ui.collapsing("Pipe details", |ui| pipe(ui, &mut s.pipe));
                     if let Some(i) = s.to {
                         if ui.button("Disconnect inlet").clicked() {
@@ -594,5 +652,111 @@ impl App {
         }
         ui.separator();
         ui.weak("Incompressible liquid. Constant mass-weighted Cp in kJ/(kg K), enthalpy reference 0 °C. No phase change, heat of mixing or shaft heating. Pressure and shaft power are calculated separately.");
+    }
+}
+
+fn stream_controls(
+    ui: &mut Ui,
+    s: &mut Stream,
+    state: State,
+    feed: bool,
+    data: Data,
+    display: &mut DisplayUnits,
+    mass_only: bool,
+    view: usize,
+    search: &mut String,
+) {
+    ComboBox::from_label("Line type")
+        .selected_text(format!("{:?}", s.role))
+        .show_ui(ui, |ui| {
+            for role in [
+                LineRole::Process,
+                LineRole::Recycle,
+                LineRole::Purge,
+                LineRole::Bypass,
+            ] {
+                ui.selectable_value(&mut s.role, role, format!("{role:?}"));
+            }
+        });
+    match s.role {
+        LineRole::Recycle => {
+            ui.weak("Return to an upstream mixer. Leave return flow and temperature calculated.");
+        }
+        LineRole::Purge => {
+            ui.weak("Route a splitter branch to an outlet. Set the fraction on the splitter.");
+        }
+        LineRole::Bypass => {
+            ui.weak("Route a splitter branch around equipment to a mixer.");
+        }
+        _ => {}
+    }
+    flow_field(ui, s, state, data, feed);
+    if !mass_only {
+        field(
+            ui,
+            "Temperature",
+            &mut s.temp,
+            state.temp,
+            &mut s.fahrenheit,
+            Some(&mut s.kelvin),
+            ["°C", "°F"],
+            1.8,
+            32.,
+        );
+    }
+    if !mass_only {
+        if let Some(kpa) = state.pressure {
+            ui.horizontal(|ui| {
+                ui.label("Pressure units");
+                selector(ui, PRESSURE, &mut display.pressure);
+            });
+            let pressure = |x| quantity(PRESSURE, display.pressure, x);
+            ui.colored_label(TEAL, format!("Delivery   {} abs", pressure(kpa)));
+            ui.label(format!(
+                "Pipe Δp   {}   •   {:.3} m/s",
+                pressure(state.loss),
+                state.velocity
+            ));
+            if state.shaft > 0. {
+                ui.label(format!(
+                    "Shaft power   {}",
+                    quantity(POWER, display.duty, state.shaft)
+                ));
+            }
+        }
+    }
+    ui.checkbox(&mut s.pin, "Pin results to flowsheet");
+    if view == 2 {
+        heading(ui, "P&ID symbols");
+        ui.label("Valve tag");
+        ui.add(
+            TextEdit::singleline(&mut s.valve)
+                .char_limit(10)
+                .hint_text("e.g. FV-101"),
+        );
+        ui.label("Instrument tag");
+        ui.add(
+            TextEdit::singleline(&mut s.instrument)
+                .char_limit(10)
+                .hint_text("e.g. FIC-101"),
+        );
+        if !s.instrument.is_empty() && !s.valve.is_empty() {
+            ui.checkbox(&mut s.signal, "Control signal to valve");
+        }
+        ui.weak("Tags add drawing symbols only. Clear a tag to remove its symbol.");
+    }
+    composition(ui, s, state, feed, search);
+    if let Some(w) = if feed { Some(s.mix) } else { state.mix } {
+        ui.collapsing("Density & concentrations", |ui| {
+            let rho = data.density(w);
+            selector(ui, DENSITY, &mut display.density);
+            let density = |x| quantity(DENSITY, display.density, x);
+            ui.strong(format!("Mixture   {}", density(rho)));
+            for (name, fraction) in FLUIDS.iter().zip(w) {
+                if fraction > 0. {
+                    ui.label(format!("{name}   {}", density(rho * fraction)));
+                }
+            }
+        });
     }
 }
