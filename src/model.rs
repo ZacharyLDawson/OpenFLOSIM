@@ -871,10 +871,10 @@ pub fn solve(p: &Project) -> Solution {
     for (j, s) in p.streams.iter().enumerate() {
         let x = r.states[j];
         let w = x.mix.unwrap();
-        if w[0] > 0. && (w[1] > 0. || w[2] > 0.) {
+        if (w[0] > 0. || w[3] > 0.) && (w[1] > 0. || w[2] > 0.) {
             r.issue(
                 vec![Stream(j)],
-                "Water and organic phase separation is outside this model.",
+                "Use water / methanol or benzene / toluene for thermal calculations.",
                 false,
             );
         }
@@ -896,7 +896,7 @@ pub fn solve(p: &Project) -> Solution {
         if !range.contains(&t) {
             r.issue(
                 vec![Stream(j)],
-                "Outside classroom liquid model. Use 1–95 °C for water or 10–70 °C for organics.",
+                "Outside classroom liquid model. Use 1–95 °C for water, 10–55 °C for methanol mixtures or 10–70 °C for aromatics.",
                 false,
             );
         }
@@ -969,6 +969,22 @@ mod tests {
         let r = solve(&p);
         assert_eq!(r.states[1].mass, Some(1.));
         assert!(close(r.states[1].temp.unwrap(), 80.));
+    }
+    #[test]
+    fn read_three_component_files() {
+        let mut json = serde_json::to_value(Project::column_example()).unwrap();
+        for field in ["cp", "rho", "mu"] {
+            json["data"][field].as_array_mut().unwrap().pop();
+        }
+        for s in json["streams"].as_array_mut().unwrap() {
+            s["mix"].as_array_mut().unwrap().pop();
+        }
+        for u in json["units"].as_array_mut().unwrap() {
+            u["spec"]["recovery"].as_array_mut().unwrap().pop();
+        }
+        let p: Project = serde_json::from_value(json).unwrap();
+        assert_eq!(p.streams[0].mix, [0., 0.4, 0.6, 0.]);
+        assert!(solve(&p).balance.is_some());
     }
     #[test]
     fn worksheet_balance() {

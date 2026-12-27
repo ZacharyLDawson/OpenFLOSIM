@@ -555,7 +555,7 @@ impl App {
                     ("Partial solution", BLUE)
                 } else if self.running {
                     ("Live • Solved", TEAL)
-                } else if self.r.balance.is_some() {
+                } else if self.r.balance.is_some() || (self.p.mass_only && !self.r.states.is_empty()) {
                     ("Solved", TEAL)
                 } else {
                     ("Ready", INK)
@@ -619,6 +619,9 @@ impl App {
                         }
                     });
                     if let Some(item)=focus{self.locate(item);}
+                }
+                if self.p.mass_only && !self.r.failed() && !self.r.states.is_empty(){
+                    ui.colored_label(TEAL,"Component balance solved. Pressure and energy calculations are off.");
                 }
                 if let Some([m, q, w]) = self.r.balance {
                     ui.colored_label(
@@ -1130,6 +1133,23 @@ mod tests {
         let col = app.p.add(Kind::Column, [0.; 2]);
         app.p.connect(0, Some(col), [0.; 2]);
         assert_eq!(app.p.streams[0].mix, [0.6, 0., 0., 0.4]);
+    }
+    #[test]
+    fn delete_with_stale_alarm_then_reconnect() {
+        let mut app = App::default();
+        app.start(Project::column_example(), None);
+        app.run(true);
+        app.select(Item::Unit(1));
+        app.remove();
+        app.run(true);
+        assert!(app.r.failed());
+        app.select(Item::Unit(2));
+        app.remove();
+        assert!(app.r.issues.is_empty());
+        let saved = serde_json::to_vec(&app.p).unwrap();
+        let mut p: Project = serde_json::from_slice(&saved).unwrap();
+        let j = p.connect(0, Some(1), [0.; 2]);
+        assert_eq!(p.streams[j].mix, [0., 0.4, 0.6, 0.]);
     }
     #[test]
     fn project_round_trip_and_export() {

@@ -58,7 +58,11 @@ impl Drawing {
                         map(p),
                         Align2::CENTER_CENTER,
                         t,
-                        FontId::proportional((size * z).round().max(12.)),
+                        FontId::proportional(if z < 0.55 {
+                            size * z
+                        } else {
+                            (size * z).round().max(12.)
+                        }),
                         *c,
                     );
                 }

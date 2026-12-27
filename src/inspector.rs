@@ -334,7 +334,7 @@ impl App {
                     ui.strong("New streams");
                     pipe(ui, &mut self.p.defaults);
                     ui.add_space(10.);
-                    ui.label("Drag from a blue outlet to a green inlet. Release in empty space to leave a loose end.");
+                    ui.label("Click a blue outlet and then a green inlet, or drag between them. Click empty space for a loose end.");
                     return;
                 };
                 ui.push_id(format!("{item:?}"), |ui| {
@@ -354,7 +354,7 @@ impl App {
                     }
                     for issue in &self.r.issues {
                         if issue.targets.contains(&item) {
-                            ui.colored_label(RED, &issue.message);
+                            ui.colored_label(if issue.warning{Color32::from_rgb(135,84,10)}else{RED}, &issue.message);
                         }
                     }
                     ui.horizontal(|ui| {
@@ -514,9 +514,12 @@ impl App {
             if outputs.len() == 2 {
                 let top = self.r.states[outputs[0]].mass.unwrap();
                 let bottom = self.r.states[outputs[1]].mass.unwrap();
+                let unit = &self.p.streams[ins[0]];
                 ui.strong(format!(
-                    "Top {top:.5} + bottom {bottom:.5} = {:.5} kg/s",
-                    top + bottom
+                    "Top {} + bottom {} = {}",
+                    flow(unit, top),
+                    flow(unit, bottom),
+                    flow(unit, top + bottom)
                 ));
                 ui.label(format!("Mass error {sum:.3e} kg/s"));
                 if let Some(rule) = self.p.units[i].spec.product {

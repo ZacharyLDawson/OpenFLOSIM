@@ -4,7 +4,7 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 
 - Preserve older .ofsim projects through serde defaults and aliases. Keep both product ports distinct in splitters, separators and columns.
 - Snap nearby connected ports within 12 screen pixels by default. Respect the user threshold and Alt override. Only physical pipe elevation contributes to pressure.
-- Keep solved products visible above balance errors. Test the three ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
+- Keep solved products visible above balance errors. Test the four ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
 - Explain the scope of series hydraulics, column shortcuts and tank inventory projections in the model guide.
 
 ## Learning and physics
@@ -12,7 +12,7 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 - Start with steady-state feeds, mixers and outlets. Students should reproduce a worksheet, leave a value unknown and solve forward or backward. Check the example with water at 2 kg/s and 20 °C plus 1 kg/s and 80 °C. Under equal constant heat capacity and adiabatic mixing expect 3 kg/s and 40 °C.
 - Keep the calculation engine independent of UI, drawing layout and display units. Track specified, calculated and unknown values. Check total and component mass and energy balances per unit and overall. Report residuals and convergence. Test equations, reverse solves and invalid cases with documented tolerances.
 - Show calculation should explain equations, substitutions, units, assumptions and model limits. Flag conflicting fields together and describe what to change. Avoid plausible guesses when inputs or models are missing.
-- Offer searchable offline fluids starting with water, benzene and toluene. Convert mass and mole percent and per-field units without changing physical values. Document property sources and validity. Assess CoolProp and verify each supported mixture before enabling it. Only redistribute compatible data and dependencies.
+- Offer searchable offline fluids including water, benzene, toluene and methanol. Convert mass and mole percent and per-field units without changing physical values. Document property sources and validity. Assess CoolProp and verify each supported mixture before enabling it. Only redistribute compatible data and dependencies.
 - Extend to tanks, heaters, coolers, exchangers, pumps, valves, pressure-driven flow and phase equilibrium. Support editable pipe defaults and individual length, diameter, roughness and elevation before and after drawing. Screen distance has no physical meaning.
 - Run should solve and update on edits until Stop. Add transient operation with time controls, tank accumulation, live valve and feed changes and trends after steady state. Enable modes only when implemented.
 

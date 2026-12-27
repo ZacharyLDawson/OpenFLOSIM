@@ -65,7 +65,7 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
                 r.issue(
                     vec![Item::Unit(i)],
                     "Pressure-driven flow needs a single path from feed to outlet.",
-                    false,
+                    true,
                 );
                 return;
             }
@@ -90,7 +90,7 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
             r.issue(
                 vec![Item::Unit(i)],
                 "No positive flow at this back pressure. Check pump rise, elevation and friction.",
-                false,
+                true,
             );
             continue;
         }
@@ -103,14 +103,14 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
                 high = mid
             }
         }
+        if let Some(&j) = chain
+            .iter()
+            .find(|&&j| r.states[j].mass.is_some_and(|x| !close(x, high)))
+        {
+            r.issue(vec![Item::Unit(i),Item::Stream(j)],&format!("Back pressure implies {high:.5} kg/s. Using specified flow for balances. Clear the flow or back pressure."),true);
+            continue;
+        }
         for j in chain {
-            if r.states[j].mass.is_some_and(|x| !close(x, high)) {
-                r.issue(
-                    vec![Item::Unit(i), Item::Stream(j)],
-                    &format!("Pressure implies {high:.5} kg/s. Clear the flow or back pressure."),
-                    false,
-                );
-            }
             r.states[j].mass = Some(high);
         }
     }
@@ -197,7 +197,9 @@ mod tests {
         p.streams[0].mass = None;
         assert!(close(solve(&p).states[1].mass.unwrap(), 2.));
         p.streams[0].mass = Some(4.);
-        assert!(solve(&p).failed());
+        let conflict = solve(&p);
+        assert!(!conflict.failed() && conflict.issues.iter().any(|i| i.warning));
+        assert_eq!(conflict.states[1].mass, Some(4.));
     }
     #[test]
     fn both_products_close_balances() {
