@@ -130,12 +130,21 @@ impl Stream {
             .filter(|rho| rho.is_finite() && *rho > 0.)
     }
     pub fn rate(&self, i: usize, data: Data, w: Option<Mix>) -> (&'static str, f64) {
+        self.phase_rate(i, data, w, None)
+    }
+    pub fn phase_rate(
+        &self,
+        i: usize,
+        data: Data,
+        w: Option<Mix>,
+        density: Option<f64>,
+    ) -> (&'static str, f64) {
         if let Some(&(unit, factor)) = i
             .checked_sub(MASS.len())
             .and_then(|index| VOLUME.get(index))
         {
-            return w
-                .and_then(|mix| self.available_density(data, mix))
+            return density
+                .or_else(|| w.and_then(|mix| self.available_density(data, mix)))
                 .map(|rho| (unit, factor / rho))
                 .unwrap_or(MASS[0]);
         }
@@ -174,7 +183,10 @@ impl Stream {
         self.flow_unit.unwrap_or(self.hourly as usize)
     }
     pub fn total_flow(&self, data: Data, w: Option<Mix>, m: f64) -> String {
-        let (label, f) = self.rate(self.rate_index(), data, w);
+        self.phase_flow(data, w, m, None)
+    }
+    pub fn phase_flow(&self, data: Data, w: Option<Mix>, m: f64, density: Option<f64>) -> String {
+        let (label, f) = self.phase_rate(self.rate_index(), data, w, density);
         let v = m * f;
         if v.abs() < 0.001 || v.abs() >= 1e7 {
             format!("{v:.4e} {label}")

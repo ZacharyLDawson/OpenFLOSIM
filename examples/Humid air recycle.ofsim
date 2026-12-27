@@ -1,0 +1,1236 @@
+{
+  "links": [],
+  "names": [
+    "Water",
+    "Dry air"
+  ],
+  "display": {
+    "pressure": 0,
+    "density": 0,
+    "cp": 0,
+    "viscosity": 0,
+    "duty": 0
+  },
+  "mass_only": true,
+  "data": {
+    "mw": [
+      18.0153,
+      28.97,
+      92.1384,
+      32.0419,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "cp": [
+      4.18,
+      0.0,
+      1.7049351844616358,
+      2.5042210355815353,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "rho": [
+      997.0,
+      0.0,
+      862.0,
+      787.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "mu": [
+      0.89,
+      0.0,
+      0.56,
+      0.54,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "notes": [
+    {
+      "view": 0,
+      "pos": [
+        330.0,
+        420.0
+      ],
+      "text": "Specified recoveries and recycle split. No dew point or cooling duty.",
+      "leader": false
+    }
+  ],
+  "units": [
+    {
+      "equipment": {
+        "variant": "Standard",
+        "reaction": {
+          "reactant": null,
+          "product": null,
+          "conversion_pct": 0.0,
+          "rate_per_s": 0.0,
+          "residence_s": 60.0,
+          "gibbs_kj_mol": 0.0,
+          "temperature_k": 298.15
+        },
+        "gas_ratio": 1.1,
+        "gas_confirmed": false,
+        "use_kv": false,
+        "kv": 20.0,
+        "opening": 100.0,
+        "characteristic": "Linear",
+        "cracking_kpa": 0.0,
+        "use_curve": false,
+        "shutoff_head": 15.0,
+        "runout_flow": 20.0,
+        "speed": 100.0,
+        "diameter": 1.5,
+        "length": 2.0,
+        "stage_pitch": 0.5
+      },
+      "detached": null,
+      "spec": {
+        "flash": null,
+        "product": null,
+        "cake": null,
+        "pressure": 150.0,
+        "efficiency": 0.75,
+        "recovery": [
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "volatility": 2.4,
+        "stages": 6,
+        "target": null
+      },
+      "block": "",
+      "kind": "Feed",
+      "tag": "Humid air",
+      "pos": [
+        [
+          80.0,
+          268.0
+        ],
+        [
+          80.0,
+          268.0
+        ],
+        [
+          80.0,
+          268.0
+        ]
+      ],
+      "duty": 0.0
+    },
+    {
+      "equipment": {
+        "variant": "Standard",
+        "reaction": {
+          "reactant": null,
+          "product": null,
+          "conversion_pct": 0.0,
+          "rate_per_s": 0.0,
+          "residence_s": 60.0,
+          "gibbs_kj_mol": 0.0,
+          "temperature_k": 298.15
+        },
+        "gas_ratio": 1.1,
+        "gas_confirmed": false,
+        "use_kv": false,
+        "kv": 20.0,
+        "opening": 100.0,
+        "characteristic": "Linear",
+        "cracking_kpa": 0.0,
+        "use_curve": false,
+        "shutoff_head": 15.0,
+        "runout_flow": 20.0,
+        "speed": 100.0,
+        "diameter": 1.5,
+        "length": 2.0,
+        "stage_pitch": 0.5
+      },
+      "detached": null,
+      "spec": {
+        "flash": null,
+        "product": null,
+        "cake": null,
+        "pressure": 150.0,
+        "efficiency": 0.75,
+        "recovery": [
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "volatility": 2.4,
+        "stages": 6,
+        "target": null
+      },
+      "block": "",
+      "kind": "Mixer",
+      "tag": "Mixer",
+      "pos": [
+        [
+          310.0,
+          250.0
+        ],
+        [
+          310.0,
+          250.0
+        ],
+        [
+          310.0,
+          250.0
+        ]
+      ],
+      "duty": 0.0
+    },
+    {
+      "equipment": {
+        "variant": "Standard",
+        "reaction": {
+          "reactant": null,
+          "product": null,
+          "conversion_pct": 0.0,
+          "rate_per_s": 0.0,
+          "residence_s": 60.0,
+          "gibbs_kj_mol": 0.0,
+          "temperature_k": 298.15
+        },
+        "gas_ratio": 1.1,
+        "gas_confirmed": false,
+        "use_kv": false,
+        "kv": 20.0,
+        "opening": 100.0,
+        "characteristic": "Linear",
+        "cracking_kpa": 0.0,
+        "use_curve": false,
+        "shutoff_head": 15.0,
+        "runout_flow": 20.0,
+        "speed": 100.0,
+        "diameter": 1.5,
+        "length": 2.0,
+        "stage_pitch": 0.5
+      },
+      "detached": null,
+      "spec": {
+        "flash": null,
+        "product": null,
+        "cake": null,
+        "pressure": 150.0,
+        "efficiency": 0.75,
+        "recovery": [
+          0.3939393939393939,
+          1.0,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "volatility": 2.4,
+        "stages": 6,
+        "target": null
+      },
+      "block": "",
+      "kind": "Separator",
+      "tag": "A/C",
+      "pos": [
+        [
+          550.0,
+          250.0
+        ],
+        [
+          550.0,
+          250.0
+        ],
+        [
+          550.0,
+          250.0
+        ]
+      ],
+      "duty": 0.0
+    },
+    {
+      "equipment": {
+        "variant": "Standard",
+        "reaction": {
+          "reactant": null,
+          "product": null,
+          "conversion_pct": 0.0,
+          "rate_per_s": 0.0,
+          "residence_s": 60.0,
+          "gibbs_kj_mol": 0.0,
+          "temperature_k": 298.15
+        },
+        "gas_ratio": 1.1,
+        "gas_confirmed": false,
+        "use_kv": false,
+        "kv": 20.0,
+        "opening": 100.0,
+        "characteristic": "Linear",
+        "cracking_kpa": 0.0,
+        "use_curve": false,
+        "shutoff_head": 15.0,
+        "runout_flow": 20.0,
+        "speed": 100.0,
+        "diameter": 1.5,
+        "length": 2.0,
+        "stage_pitch": 0.5
+      },
+      "detached": null,
+      "spec": {
+        "flash": null,
+        "product": null,
+        "cake": null,
+        "pressure": 150.0,
+        "efficiency": 0.75,
+        "recovery": [
+          0.8461538461538461,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "volatility": 2.4,
+        "stages": 6,
+        "target": null
+      },
+      "block": "",
+      "kind": "Splitter",
+      "tag": "Flow divider",
+      "pos": [
+        [
+          790.0,
+          232.0
+        ],
+        [
+          790.0,
+          232.0
+        ],
+        [
+          790.0,
+          232.0
+        ]
+      ],
+      "duty": 0.0
+    },
+    {
+      "equipment": {
+        "variant": "Standard",
+        "reaction": {
+          "reactant": null,
+          "product": null,
+          "conversion_pct": 0.0,
+          "rate_per_s": 0.0,
+          "residence_s": 60.0,
+          "gibbs_kj_mol": 0.0,
+          "temperature_k": 298.15
+        },
+        "gas_ratio": 1.1,
+        "gas_confirmed": false,
+        "use_kv": false,
+        "kv": 20.0,
+        "opening": 100.0,
+        "characteristic": "Linear",
+        "cracking_kpa": 0.0,
+        "use_curve": false,
+        "shutoff_head": 15.0,
+        "runout_flow": 20.0,
+        "speed": 100.0,
+        "diameter": 1.5,
+        "length": 2.0,
+        "stage_pitch": 0.5
+      },
+      "detached": null,
+      "spec": {
+        "flash": null,
+        "product": null,
+        "cake": null,
+        "pressure": 150.0,
+        "efficiency": 0.75,
+        "recovery": [
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "volatility": 2.4,
+        "stages": 6,
+        "target": null
+      },
+      "block": "",
+      "kind": "Outlet",
+      "tag": "Product air",
+      "pos": [
+        [
+          1030.0,
+          250.0
+        ],
+        [
+          1030.0,
+          250.0
+        ],
+        [
+          1030.0,
+          250.0
+        ]
+      ],
+      "duty": 0.0
+    },
+    {
+      "equipment": {
+        "variant": "Standard",
+        "reaction": {
+          "reactant": null,
+          "product": null,
+          "conversion_pct": 0.0,
+          "rate_per_s": 0.0,
+          "residence_s": 60.0,
+          "gibbs_kj_mol": 0.0,
+          "temperature_k": 298.15
+        },
+        "gas_ratio": 1.1,
+        "gas_confirmed": false,
+        "use_kv": false,
+        "kv": 20.0,
+        "opening": 100.0,
+        "characteristic": "Linear",
+        "cracking_kpa": 0.0,
+        "use_curve": false,
+        "shutoff_head": 15.0,
+        "runout_flow": 20.0,
+        "speed": 100.0,
+        "diameter": 1.5,
+        "length": 2.0,
+        "stage_pitch": 0.5
+      },
+      "detached": null,
+      "spec": {
+        "flash": null,
+        "product": null,
+        "cake": null,
+        "pressure": 150.0,
+        "efficiency": 0.75,
+        "recovery": [
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ],
+        "volatility": 2.4,
+        "stages": 6,
+        "target": null
+      },
+      "block": "",
+      "kind": "Outlet",
+      "tag": "Condensate",
+      "pos": [
+        [
+          790.0,
+          435.0
+        ],
+        [
+          790.0,
+          435.0
+        ],
+        [
+          790.0,
+          435.0
+        ]
+      ],
+      "duty": 0.0
+    }
+  ],
+  "streams": [
+    {
+      "density": null,
+      "concentration": false,
+      "flow_unit": 30,
+      "role": "Process",
+      "kelvin": false,
+      "lower": false,
+      "valve": "",
+      "instrument": "",
+      "signal": false,
+      "tag": "S-01",
+      "from": 0,
+      "to": 1,
+      "end": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "bend": [
+        null,
+        null,
+        null
+      ],
+      "mass": 0.0008517217499999999,
+      "temp": null,
+      "mix": [
+        0.06462996864879875,
+        0.9353700313512012,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pipe": {
+        "units": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "length": 10.0,
+        "diameter": 50.0,
+        "roughness": 0.045,
+        "rise": 0.0
+      },
+      "pin": false,
+      "hourly": false,
+      "fahrenheit": false,
+      "mole": true
+    },
+    {
+      "density": null,
+      "concentration": false,
+      "flow_unit": 30,
+      "role": "Process",
+      "kelvin": false,
+      "lower": false,
+      "valve": "",
+      "instrument": "",
+      "signal": false,
+      "tag": "S-02",
+      "from": 1,
+      "to": 2,
+      "end": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "bend": [
+        null,
+        null,
+        null
+      ],
+      "mass": null,
+      "temp": null,
+      "mix": [
+        0.015694885152995268,
+        0.9843051148470047,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pipe": {
+        "units": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "length": 10.0,
+        "diameter": 50.0,
+        "roughness": 0.045,
+        "rise": 0.0
+      },
+      "pin": false,
+      "hourly": false,
+      "fahrenheit": false,
+      "mole": true
+    },
+    {
+      "density": null,
+      "concentration": false,
+      "flow_unit": 30,
+      "role": "Process",
+      "kelvin": false,
+      "lower": false,
+      "valve": "",
+      "instrument": "",
+      "signal": false,
+      "tag": "S-03",
+      "from": 2,
+      "to": 3,
+      "end": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "bend": [
+        null,
+        null,
+        null
+      ],
+      "mass": null,
+      "temp": null,
+      "mix": [
+        0.006242209766566112,
+        0.9937577902334338,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pipe": {
+        "units": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "length": 10.0,
+        "diameter": 50.0,
+        "roughness": 0.045,
+        "rise": 0.0
+      },
+      "pin": false,
+      "hourly": false,
+      "fahrenheit": false,
+      "mole": true
+    },
+    {
+      "density": null,
+      "concentration": false,
+      "flow_unit": 30,
+      "role": "Process",
+      "kelvin": false,
+      "lower": true,
+      "valve": "",
+      "instrument": "",
+      "signal": false,
+      "tag": "S-04",
+      "from": 2,
+      "to": 5,
+      "end": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "bend": [
+        null,
+        null,
+        null
+      ],
+      "mass": null,
+      "temp": null,
+      "mix": [
+        0.9999999999999982,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pipe": {
+        "units": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "length": 10.0,
+        "diameter": 50.0,
+        "roughness": 0.045,
+        "rise": 0.0
+      },
+      "pin": false,
+      "hourly": false,
+      "fahrenheit": false,
+      "mole": true
+    },
+    {
+      "density": null,
+      "concentration": false,
+      "flow_unit": 30,
+      "role": "Recycle",
+      "kelvin": false,
+      "lower": false,
+      "valve": "",
+      "instrument": "",
+      "signal": false,
+      "tag": "S-05",
+      "from": 3,
+      "to": 1,
+      "end": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "bend": [
+        null,
+        null,
+        null
+      ],
+      "mass": null,
+      "temp": null,
+      "mix": [
+        0.006242209766566113,
+        0.9937577902334339,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pipe": {
+        "units": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "length": 10.0,
+        "diameter": 50.0,
+        "roughness": 0.045,
+        "rise": 0.0
+      },
+      "pin": false,
+      "hourly": false,
+      "fahrenheit": false,
+      "mole": true
+    },
+    {
+      "density": null,
+      "concentration": false,
+      "flow_unit": 30,
+      "role": "Process",
+      "kelvin": false,
+      "lower": true,
+      "valve": "",
+      "instrument": "",
+      "signal": false,
+      "tag": "S-06",
+      "from": 3,
+      "to": 4,
+      "end": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "bend": [
+        null,
+        null,
+        null
+      ],
+      "mass": null,
+      "temp": null,
+      "mix": [
+        0.006242209766566107,
+        0.993757790233433,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pipe": {
+        "units": [
+          0,
+          1,
+          1,
+          0
+        ],
+        "length": 10.0,
+        "diameter": 50.0,
+        "roughness": 0.045,
+        "rise": 0.0
+      },
+      "pin": false,
+      "hourly": false,
+      "fahrenheit": false,
+      "mole": true
+    }
+  ],
+  "defaults": {
+    "units": [
+      0,
+      1,
+      1,
+      0
+    ],
+    "length": 10.0,
+    "diameter": 50.0,
+    "roughness": 0.045,
+    "rise": 0.0
+  }
+}

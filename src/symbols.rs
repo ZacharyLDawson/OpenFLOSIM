@@ -20,6 +20,28 @@ impl Drawing {
         match kind {
             Kind::Valve => pen.valve(v),
             Kind::Pump => pen.pump(v),
+            Kind::Reactor => match v {
+                Pfr => {
+                    pen.box_at(0., 0., 66., 30.);
+                    for y in [-8., 0., 8.] {
+                        pen.path(&[(-29., y), (29., y)]);
+                    }
+                    for x in [-29., 29.] {
+                        pen.path(&[(x, -15.), (x, 15.)]);
+                    }
+                }
+                Cstr => {
+                    pen.box_at(0., 0., 44., 48.);
+                    pen.path(&[(0., -27.), (0., 12.)]);
+                    pen.box_at(0., -30., 12., 8.);
+                    pen.path(&[(-14., 7.), (14., 16.), (14., 7.), (-14., 16.), (-14., 7.)]);
+                }
+                _ => {
+                    pen.oval(0., 0., 24., 27., Color32::WHITE);
+                    pen.path(&[(-14., -5.), (14., -5.), (8., -11.)]);
+                    pen.path(&[(14., 5.), (-14., 5.), (-8., 11.)]);
+                }
+            },
             Kind::Compressor => match v {
                 Turbine => pen.polygon(&[(-27., -14.), (27., -27.), (27., 27.), (-27., 14.)]),
                 Turbo | AxialCompressor => {
@@ -392,6 +414,7 @@ fn all_variants_have_persisted_vector_symbols() {
         Kind::Valve,
         Kind::Pump,
         Kind::Compressor,
+        Kind::Reactor,
         Kind::Tank,
         Kind::Column,
         Kind::HeatExchanger,

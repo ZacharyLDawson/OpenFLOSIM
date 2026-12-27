@@ -130,6 +130,11 @@ impl Drawing {
                 self.area(vec![at(-42., -36.), at(42., 0.), at(-42., 36.)], PALE, c);
                 self.text(at(-14., 0.), "M", 19., c);
             }
+            Kind::Reactor => {
+                self.line(vec![at(-42., 0.), at(42., 0.)], c, 2.);
+                self.rect(Rect::from_center_size(p, vec2(42., 52.)), PALE, c);
+                self.text(p, "R", 17., c);
+            }
             Kind::Compressor => {
                 self.line(vec![at(-42., 0.), at(42., 0.)], c, 2.);
                 self.area(
@@ -309,8 +314,14 @@ pub fn component_flow(s: &Stream, data: Data, mix: Mix, k: usize, mass: f64) -> 
 fn dry_air_workbook_uses_molar_rates_and_preserves_small_component_masses() {
     let p = Project::air_example();
     let s = &p.streams[0];
-    assert_eq!(component_flow(s, p.data, s.mix, 0, s.mass.unwrap()), "11.000 mol/h");
-    assert_eq!(component_flow(s, p.data, s.mix, 1, s.mass.unwrap()), "99.000 mol/h");
+    assert_eq!(
+        component_flow(s, p.data, s.mix, 0, s.mass.unwrap()),
+        "11.000 mol/h"
+    );
+    assert_eq!(
+        component_flow(s, p.data, s.mix, 1, s.mass.unwrap()),
+        "99.000 mol/h"
+    );
     assert_eq!(flow(s, 0.00005), "0.1800 kg/h");
 }
 pub fn temperature(s: &Stream, v: f64) -> String {
@@ -406,7 +417,9 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         }
         if v == 0 && !r.failed() {
             let values = [
-                state.mass.map(|x| s.total_flow(p.data, state.mix, x)),
+                state
+                    .mass
+                    .map(|x| s.phase_flow(p.data, state.mix, x, state.phase_density)),
                 state.temp.map(|x| temperature(s, x)),
             ];
             if s.pin {

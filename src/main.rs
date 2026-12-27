@@ -1,4 +1,6 @@
 #![windows_subsystem = "windows"]
+mod assay;
+mod column;
 mod drawing;
 mod dynamics;
 mod energy;
@@ -7,7 +9,7 @@ mod materials;
 mod pdf;
 mod ribbon;
 mod studies;
-mod thermo;
+
 use drawing::*;
 use eframe::egui::*;
 use flowsim::*;
@@ -85,6 +87,8 @@ struct App {
     advanced: bool,
     studies: studies::Panel,
     energy: energy::Panel,
+    assay: assay::Panel,
+    column: column::Panel,
     paused: bool,
     ribbon: ribbon::Ribbon,
     restored: bool,
@@ -215,6 +219,9 @@ impl App {
             z: 1.,
             ..Self::default()
         };
+        if let Ok(mode) = std::fs::read_to_string(recent_path().with_file_name("workspace.txt")) {
+            self.advanced = mode == "advanced";
+        }
         if let Some(value) = std::fs::read(recent_path().with_file_name("settings.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -237,6 +244,11 @@ impl App {
             Ok(p) if p.valid() => {
                 remember(&path);
                 self.start(p, Some(path));
+                let next = solve(&self.p);
+                if !next.failed() {
+                    self.accept_solution(next, true);
+                    self.snapshot.clone_from(&self.p);
+                }
             }
             Ok(_) => self.notice = "Invalid connection or position in file.".into(),
             Err(e) => self.notice = format!("Could not open project. {e}"),
@@ -291,8 +303,9 @@ impl App {
                 ui.add_space(14.);
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
-                        ui.set_width(251.);
-                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge","Example   /   Membrane solids","Example   /   Tank dynamics","Example   /   Humid air recycle"].iter().enumerate() {
+                        ui.set_width(264.);
+ ScrollArea::vertical().max_height((ui.ctx().screen_rect().height()-180.).min(545.)).show(ui,|ui|{
+                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge","Example   /   Membrane solids","Example   /   Tank dynamics","Example   /   Humid air recycle","Example   /   Hydrocarbon flash"].iter().enumerate() {
                             if ui
                                 .add_sized(
                                     [251., 34.],
@@ -308,7 +321,7 @@ impl App {
                                         }
                                     }
                                     _ => {
-                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),7=>Project::membrane_example(),8=>dynamics::example(),9=>Project::air_example(),_=>Project::example()}, None);
+                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),7=>Project::membrane_example(),8=>dynamics::example(),9=>Project::air_example(),10=>Project::flash_example(),_=>Project::example()}, None);
                                         self.selected = Some(Item::Unit(if i==2{2}else{1}));
                                         self.calc = i == 7;
                                         if i==8{self.selected=Some(Item::Unit(2));self.run(true);self.dynamics.open(&self.p,&self.r,self.selected);}
@@ -333,6 +346,7 @@ impl App {
                             }
                         }
                         ui.colored_label(RED, &self.notice);
+ });
                     });
                     ui.add_space(25.);
                     ui.vertical(|ui| {
@@ -363,13 +377,16 @@ impl App {
         }
     }
     fn run(&mut self, live: bool) {
+        self.accept_solution(solve(&self.p), live);
+    }
+    fn accept_solution(&mut self, next: Solution, live: bool) {
         self.running = live;
         if live {
             self.paused = false;
         }
         self.past = false;
         self.notice.clear();
-        let next = solve(&self.p);
+
         // Retain the last solved composition even if an edit later opens the graph.
         for (s, x) in self.p.streams.iter_mut().zip(&next.states) {
             if self.p.units[s.from].kind != Kind::Feed {
@@ -491,6 +508,7 @@ impl App {
                 Kind::HeatExchanger,
                 Kind::Pump,
                 Kind::Compressor,
+                Kind::Reactor,
                 Kind::Valve,
                 Kind::Filter,
                 Kind::Splitter,
@@ -692,7 +710,7 @@ impl App {
                             let Some(x)=self.r.states.get(j) else{continue};
                             if ui.link(&s.tag).clicked(){focus=Some(Item::Stream(j));}
                             ui.label(&self.p.units[dest].tag);
-                            ui.colored_label(TEAL,x.mass.map(|m|s.total_flow(self.p.data,x.mix,m)).unwrap_or_default());
+                            ui.colored_label(TEAL,x.mass.map(|m|s.phase_flow(self.p.data,x.mix,m,x.phase_density)).unwrap_or_default());
                             if self.p.mass_only{
                                 let w=x.mix.unwrap();
                                 ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {}",self.p.names[k],component_flow(s,self.p.data,w,k,x.mass.unwrap()))).collect::<Vec<_>>().join(" / "));
@@ -700,7 +718,7 @@ impl App {
                             ui.colored_label(TEAL,x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"Unknown".into()));
                             ui.label(x.pressure.map(|p|format!("{} abs",quantity(PRESSURE,self.p.display.pressure,p))).unwrap_or_default());
                             ui.label(x.heat().map(|q|quantity(POWER,self.p.display.duty,q)).unwrap_or_default());
-                            ui.label(if x.pressure.is_some(){format!("{:.2} m/s",x.velocity)}else{"Unavailable".into()});}
+                            ui.label(if x.pressure.is_some()&&!x.gas{format!("{:.2} m/s",x.velocity)}else{"Unavailable".into()});}
                             if let Some(w)=x.mix{
                                 let (fractions,basis) = if s.mole && self.p.data.molar(w) {
                                     (convert(w,true,self.p.data.mw),"mol")
@@ -712,7 +730,7 @@ impl App {
                                     .collect::<Vec<_>>().join(" / "));
                             }
                             if let Some(w) = x.mix {
-                                if let Some(rho) = s.available_density(self.p.data, w) {
+                                if let Some(rho) = x.phase_density.or_else(||s.available_density(self.p.data,w)) {
                                     let values = self.p.names.iter().enumerate()
                                         .filter(|(k, _)| w[*k] > 0.)
                                         .map(|(k, name)| format!("{name} {}", quantity(DENSITY, self.p.display.density, w[k] * rho)))
@@ -1190,7 +1208,19 @@ impl eframe::App for App {
                 self.restore(false);
             }
         }
+        let old_mode = self.advanced;
         self.toolbar(ctx);
+        if self.advanced != old_mode {
+            self.fit = true;
+            let _ = write_file(
+                &recent_path().with_file_name("workspace.txt"),
+                if self.advanced {
+                    b"advanced"
+                } else {
+                    b"simple"
+                },
+            );
+        }
         let settings = self.settings();
         if previous_settings != settings {
             let _ = write_file(
@@ -1219,6 +1249,8 @@ impl eframe::App for App {
         self.studies.show(ctx, &mut self.p, &self.r, self.advanced);
         if self.advanced {
             self.energy.show(ctx, &self.p, &self.r);
+            self.assay.show(ctx);
+            self.column.show(ctx, &self.p, &self.r);
         }
         if self.p != self.snapshot {
             sync_geometry(&mut self.p, self.view);
@@ -1237,9 +1269,13 @@ impl eframe::App for App {
             } else if !self.paused
                 && !self.p.streams.is_empty()
                 && self.p.streams.iter().all(|s| s.to.is_some())
-                && !solve(&self.p).failed()
             {
-                self.run(true);
+                let next = solve(&self.p);
+                if next.failed() {
+                    self.r = Solution::default();
+                } else {
+                    self.accept_solution(next, true);
+                }
             } else {
                 self.r = Solution::default();
             }
@@ -1254,6 +1290,100 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linked_stream_history() {
+        let mut p = Project::example();
+        p.links.push(FlowLink {
+            source: 1,
+            target: 2,
+            factor: 3.,
+            offset: 0.,
+        });
+        let mut app = App {
+            p,
+            ..Default::default()
+        };
+        app.undo.push(app.p.clone());
+        app.selected = Some(Item::Stream(0));
+        app.remove();
+        assert_eq!(app.p.links[0].source, 0);
+        assert_eq!(app.p.links[0].target, 1);
+        app.restore(false);
+        assert_eq!(app.p.links[0].target, 2);
+        app.restore(true);
+        assert_eq!(app.p.links[0].target, 1);
+        app.selected = Some(Item::Stream(1));
+        app.remove();
+        assert!(app.p.links.is_empty());
+    }
+    #[test]
+    fn engineering_examples() {
+        let mut kinetic = Project {
+            mass_only: true,
+            ..Project::default()
+        };
+        for name in ["A", "B"] {
+            kinetic
+                .add_material(&Material {
+                    name: name.into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        kinetic.remove_material(0).unwrap();
+        for (n, k) in [Kind::Feed, Kind::Reactor, Kind::Outlet]
+            .into_iter()
+            .enumerate()
+        {
+            kinetic.add(k, [100. + 320. * n as f32, 200.]);
+        }
+        kinetic.connect(0, Some(1), [0.; 2]);
+        kinetic.connect(1, Some(2), [0.; 2]);
+        kinetic.streams[0].mass = Some(1.);
+        kinetic.units[1].equipment.variant = Variant::Cstr;
+        kinetic.units[1].equipment.reaction = Reaction {
+            reactant: Some(0),
+            product: Some(1),
+            rate_per_s: 0.1,
+            residence_s: 10.,
+            ..Default::default()
+        };
+        let mut energy = Project::default();
+        for (i, y) in [140., 360.].into_iter().enumerate() {
+            for (k, x) in [
+                (Kind::Feed, 100.),
+                (Kind::HeatExchanger, 430.),
+                (Kind::Outlet, 760.),
+            ] {
+                energy.add(k, [x, y]);
+            }
+            let inlet = energy.connect(i * 3, Some(i * 3 + 1), [0.; 2]);
+            energy.connect(i * 3 + 1, Some(i * 3 + 2), [0.; 2]);
+            energy.streams[inlet].mass = Some(1.);
+            energy.streams[inlet].temp = Some(if i == 0 { 80. } else { 20. });
+            energy.units[i * 3 + 1].duty = if i == 0 { -167.2 } else { 209. };
+        }
+        for (name, p) in [
+            ("Humid air recycle", Project::air_example()),
+            ("Binary flash", Project::flash_example()),
+            ("Tank dynamics", dynamics::example()),
+            ("First order reactor", kinetic),
+            ("Heat integration", energy),
+        ] {
+            let mut app = App {
+                p,
+                ..Default::default()
+            };
+            app.run(true);
+            assert!(!app.r.failed(), "{name} {:?}", app.r.issues);
+            let bytes = serde_json::to_vec_pretty(&app.p).unwrap();
+            let round: Project = serde_json::from_slice(&bytes).unwrap();
+            assert!(round.valid() && !solve(&round).failed());
+            if let Some(dir) = std::env::var_os("OPENFLOSIM_EXPORT_EXAMPLES") {
+                write_file(&PathBuf::from(dir).join(format!("{name}.ofsim")), &bytes).unwrap();
+            }
+        }
+    }
     #[test]
     fn delete_and_reconnect() {
         let mut app = App::default();

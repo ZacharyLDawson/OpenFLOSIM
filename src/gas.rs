@@ -85,6 +85,17 @@ pub fn apply(
     if !power.is_finite() {
         return Err("Gas shaft power out of range.");
     }
+    // Ideal-gas density at each machine boundary. R is in kJ/(kg K).
+    let gas_r = 8.314462618
+        * p.streams[a]
+            .mix
+            .iter()
+            .zip(p.data.mw)
+            .filter(|(w, _)| **w > 0.)
+            .map(|(w, m)| w / m)
+            .sum::<f64>();
+    r.states[a].phase_density = Some(pin / (gas_r * tin));
+    r.states[b].phase_density = Some(pout / (gas_r * tout));
     r.states[a].gas = true;
     r.states[b].gas = true;
     r.states[a].pressure = Some(pin);
@@ -118,6 +129,7 @@ fn gas_machine_balance_and_inverse() {
     let r = solve(&p);
     assert!(!r.failed(), "{:?}", r.issues);
     assert_eq!(r.states[1].pressure, Some(300.));
+    assert!((r.states[0].phase_density.unwrap() - 1.742).abs() < 0.002);
     assert!((r.states[1].shaft - 165.).abs() < 1.);
     assert!(r.balance.unwrap()[1].abs() < 1e-8);
     p.streams[0].temp = None;

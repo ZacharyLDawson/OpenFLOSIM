@@ -1,8 +1,11 @@
 mod air;
 mod balances;
+pub mod thermo;
 pub use balances::*;
 mod equipment;
 mod gas;
+mod reactor;
+pub use reactor::Reaction;
 mod hydraulics;
 pub use equipment::*;
 mod units;
@@ -185,6 +188,7 @@ pub enum Kind {
     HeatExchanger,
     Pump,
     Compressor,
+    Reactor,
     Valve,
     Separator,
     Column,
@@ -215,6 +219,7 @@ impl Kind {
             Self::HeatExchanger => "E",
             Self::Pump => "PU",
             Self::Compressor => "K",
+            Self::Reactor => "R",
             Self::Valve => "V",
             Self::Column => "D",
             Self::Separator => "SEP",
@@ -307,6 +312,8 @@ pub struct Stream {
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Spec {
     #[serde(default)]
+    pub flash: Option<thermo::FlashSpec>,
+    #[serde(default)]
     pub product: Option<ProductSpec>,
     #[serde(default)]
     pub cake: Option<CakeSpec>,
@@ -322,6 +329,7 @@ impl Default for Spec {
     fn default() -> Self {
         Self {
             product: None,
+            flash: None,
             cake: None,
             pressure: 150.,
             efficiency: 0.75,
@@ -500,6 +508,18 @@ impl Project {
                 .any(|u| u.kind == Kind::Feed && u.detached.as_ref().is_some_and(|s| s.mix[k] > 0.))
         {
             return Err("In use. Set its fraction to zero on each feed first, including disconnected feeds.");
+        }
+        for u in self.units.iter_mut().filter(|u| u.kind == Kind::Reactor) {
+            let r = &mut u.equipment.reaction;
+            for index in [&mut r.reactant, &mut r.product] {
+                *index = index.and_then(|old| {
+                    if old == k {
+                        None
+                    } else {
+                        Some(old - usize::from(old > k))
+                    }
+                });
+            }
         }
         let shift = |x: &mut Mix, pad: f64| {
             x[k..].rotate_left(1);
@@ -858,6 +878,7 @@ pub enum Item {
 }
 #[derive(Default, Clone, Copy, Debug)]
 pub struct State {
+    pub phase_density: Option<f64>,
     pub cp: f64,
     pub pressure: Option<f64>,
     pub loss: f64,
@@ -1059,6 +1080,9 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
                 false,
             );
         }
+        if u.kind == Kind::Reactor && !p.mass_only {
+            r.issue(vec![Unit(i)],"Reactor models require Mass balance only. Reaction heat and pressure are unavailable.",false);
+        }
         if u.kind == Kind::Compressor && ok && nout == 1 {
             let a = &p.streams[ins[0]];
             let b = &p.streams[out.unwrap()];
@@ -1108,7 +1132,19 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
             if r.states[*o].mix.is_none() {
                 if let Some(w) = r.states[ins[0]].mix {
                     if ins.iter().all(|j| r.states[*j].mix == Some(w)) {
-                        r.states[*o].mix = Some(w);
+                        let unit = &p.units[*idx];
+                        let product = if unit.kind == Kind::Reactor {
+                            match unit.equipment.reaction.outlet(p, unit.equipment.variant, w) {
+                                Ok(mix) => mix,
+                                Err(message) => {
+                                    r.issue(vec![Unit(*idx), Stream(ins[0])], message, false);
+                                    return r;
+                                }
+                            }
+                        } else {
+                            w
+                        };
+                        r.states[*o].mix = Some(product);
                         progress = true;
                     }
                 }
@@ -1182,7 +1218,19 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
             if u.kind == Kind::Splitter {
                 recovery = [recovery[0]; N];
             }
-            if let Some(cake) = u.spec.cake.filter(|_| u.kind == Kind::Separator) {
+            if let Some(flash) = u.spec.flash.filter(|_| u.kind == Kind::Separator) {
+                match flash.split(p, w) {
+                    Ok(split) => {
+                        r.states[top].phase_density = Some(split.density[0]);
+                        r.states[bottom].phase_density = Some(split.density[1]);
+                        recovery = split.recovery;
+                    }
+                    Err(message) => {
+                        r.issue(vec![Unit(i), Stream(input)], message, false);
+                        return r;
+                    }
+                }
+            } else if let Some(cake) = u.spec.cake.filter(|_| u.kind == Kind::Separator) {
                 let k = cake.solid;
                 if k >= p.names.len()
                     || !(cake.solids > 0. && cake.solids <= 100.)
@@ -1436,6 +1484,9 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
             }
         }
         if !progress {
+            if r.states.iter().any(|s| s.temp.is_none()) && balances::propagate(p, &mut r) {
+                continue;
+            }
             break;
         }
     }

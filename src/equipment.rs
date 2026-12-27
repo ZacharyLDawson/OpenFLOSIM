@@ -35,6 +35,9 @@ variants! {
         Pneumatic: "Pneumatic control valve", Motor: "Motorised valve", Solenoid: "Solenoid valve",
         Handwheel: "Handwheel valve", Gear: "Gear-operated valve",
     },
+    Reactor => {
+        Cstr: "CSTR", Pfr: "Plug flow reactor", Equilibrium: "Equilibrium reactor",
+    },
     Compressor => {
         Turbo: "Centrifugal compressor", AxialCompressor: "Axial compressor",
         PistonCompressor: "Reciprocating compressor", ScrewCompressor: "Screw compressor",
@@ -78,6 +81,7 @@ pub enum Characteristic {
 #[serde(default)]
 pub struct Equipment {
     pub variant: Variant,
+    pub reaction: Reaction,
     pub gas_ratio: f64,
     pub gas_confirmed: bool,
     pub use_kv: bool,
@@ -98,6 +102,7 @@ impl Default for Equipment {
     fn default() -> Self {
         Self {
             variant: Variant::Standard,
+            reaction: Reaction::default(),
             gas_ratio: 1.1,
             gas_confirmed: false,
             use_kv: false,

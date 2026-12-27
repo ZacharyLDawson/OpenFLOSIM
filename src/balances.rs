@@ -169,8 +169,27 @@ pub fn degrees(p: &Project, states: &[State]) -> Degrees {
             if !p.mass_only {
                 d.equation([(outs[0] + n, 1.), (ins[0] + n, -split)], 0.);
             }
-        } else if outs.len() > 1 {
+        } else if outs.len() == 2 {
+            // A local split at a solved composition is a linear mass constraint.
+            // For an isothermal split, enthalpy is partitioned by heat-capacity flow.
             d.partial = true;
+            let (a, b) = (ins[0], outs[0]);
+            if let (Some(feed), Some(top)) = (states.get(a), states.get(b)) {
+                if let (Some(m), Some(t), Some(w), Some(x)) =
+                    (feed.mass, top.mass, feed.mix, top.mix)
+                {
+                    if m > 0. && t > 0. && t < m {
+                        let split = t / m;
+                        d.equation([(b, 1.), (a, -split)], 0.);
+                        if !p.mass_only && p.data.has_cp(w) && p.data.has_cp(x) {
+                            d.equation(
+                                [(n + b, 1.), (n + a, -split * p.data.cp(x) / p.data.cp(w))],
+                                0.,
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
     d.rank = d.pivots.len();
@@ -209,6 +228,19 @@ pub(super) fn propagate(p: &Project, r: &mut Solution) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn solved_split_degrees() {
+        for p in [
+            Project::air_example(),
+            Project::flash_example(),
+            Project::column_example(),
+        ] {
+            let r = solve(&p);
+            let d = degrees(&p, &r.states);
+            assert_eq!(d.conflicts, 0);
+            assert!(d.free.is_empty(), "{:?}", d.free);
+        }
+    }
     #[test]
     fn linked_feed_balance() {
         let mut p = Project::example();

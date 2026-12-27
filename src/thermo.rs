@@ -1,5 +1,6 @@
 //! Binary, isothermal Peng–Robinson flash. Pressures in kPa, temperature in K.
 //! Critical constants and acentric factors from thermo 0.6.1 Chemical.
+use super::*;
 use std::f64::consts::TAU;
 pub const HC: [(&str, f64, f64, f64, f64); 10] = [
     ("Methane", 190.564, 4599.2, 0.01142, 16.04246),
@@ -59,7 +60,7 @@ fn log_phi(x: Pair, a: Pair, b: Pair, gas: bool) -> Option<(Pair, f64)> {
     });
     Some((logs, z))
 }
-pub fn flash(ids: [usize; 2], t: f64, p: f64, first: f64) -> Option<Flash> {
+fn flash(ids: [usize; 2], t: f64, p: f64, first: f64) -> Option<Flash> {
     if ids[0] == ids[1] || first <= 0. || first >= 1. || t <= 0. || p <= 0. {
         return None;
     }
@@ -123,4 +124,144 @@ fn reference_flash() {
     assert!((r.liquid_x - 0.49258956).abs() < 1e-5);
     assert!((r.vapour_y - 0.75708524).abs() < 1e-5);
     assert!(flash([2, 3], 300., 100., 0.5).is_none());
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FlashSpec {
+    pub kelvin: f64,
+    pub kpa: f64,
+}
+impl Default for FlashSpec {
+    fn default() -> Self {
+        Self {
+            kelvin: 300.,
+            kpa: 600.,
+        }
+    }
+}
+pub struct PhaseSplit {
+    pub result: Flash,
+    pub recovery: Mix,
+    pub indices: [usize; 2],
+    pub density: [f64; 2],
+}
+impl FlashSpec {
+    pub fn split(self, p: &Project, w: Mix) -> Result<PhaseSplit, &'static str> {
+        if !p.mass_only {
+            return Err("Use Mass balance only for a fixed T/P flash. Liquid pipe losses and sensible heat cannot represent phase change.");
+        }
+        let components: Vec<_> = w
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| (*v > 0.).then_some(i))
+            .collect();
+        let indices: [usize; 2] = components
+            .try_into()
+            .map_err(|_| "Peng–Robinson requires exactly two supported hydrocarbons.")?;
+        let mut ids = [0; 2];
+        for (slot, &j) in indices.iter().enumerate() {
+            let label = &p.names[j];
+            ids[slot] = HC
+                .iter()
+                .position(|c| {
+                    c.0.eq_ignore_ascii_case(label)
+                        || c.0
+                            .strip_prefix("n-")
+                            .is_some_and(|name| name.eq_ignore_ascii_case(label))
+                })
+                .ok_or("Unsupported flash component. Choose two hydrocarbons from the list.")?;
+            if (p.data.mw[j] / HC[ids[slot]].4 - 1.).abs() > 0.002 {
+                return Err("Check the molar mass against the hydrocarbon reference data.");
+            }
+        }
+        let z = convert(w, true, p.data.mw);
+        let result=flash(ids,self.kelvin,self.kpa,z[indices[0]]).ok_or("No verified two-phase solution. Check pressure, temperature and composition. Single-phase outlets are unsupported.")?;
+        let mut recovery = [0.; N];
+        for (j, y) in indices
+            .into_iter()
+            .zip([result.vapour_y, 1. - result.vapour_y])
+        {
+            recovery[j] = result.vapour * y / z[j];
+        }
+        let density = |a: f64, compressibility: f64| {
+            self.kpa * (a * p.data.mw[indices[0]] + (1. - a) * p.data.mw[indices[1]])
+                / (compressibility * 8.314462618 * self.kelvin)
+        };
+        let density = [
+            density(result.vapour_y, result.zv),
+            density(result.liquid_x, result.zl),
+        ];
+        if !density.iter().all(|d| d.is_finite() && *d > 0.) {
+            return Err("Invalid phase density.");
+        }
+        Ok(PhaseSplit {
+            result,
+            indices,
+            recovery,
+            density,
+        })
+    }
+}
+impl Project {
+    pub fn flash_example() -> Self {
+        let mut p = Self {
+            mass_only: true,
+            ..Default::default()
+        };
+        for j in [2, 3] {
+            p.add_material(&Material {
+                name: HC[j].0.to_owned(),
+                mw: HC[j].4,
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        p.remove_material(0).unwrap();
+        for (kind, x, y, tag) in [
+            (Kind::Feed, 70., 220., "Hydrocarbons"),
+            (Kind::Separator, 380., 220., "Flash drum"),
+            (Kind::Outlet, 700., 105., "Vapour"),
+            (Kind::Outlet, 700., 335., "Liquid"),
+        ] {
+            let i = p.add(kind, [x, y]);
+            p.units[i].tag = tag.into();
+        }
+        p.units[1].spec.flash = Some(FlashSpec::default());
+        for (a, b) in [(0, 1), (1, 2), (1, 3)] {
+            let j = p.connect(a, Some(b), [0.; 2]);
+            let s = &mut p.streams[j];
+            s.temp = None;
+            s.mole = true;
+            s.flow_unit = Some(MASS.len() + VOLUME.len() + 5);
+        }
+        p.streams[0].mix = convert(base([0.5, 0.5, 0., 0.], 0.), false, p.data.mw);
+        p.streams[0].mass = Some(100. * (HC[2].4 + HC[3].4) / 7200.);
+        p
+    }
+}
+#[test]
+fn flash_flowsheet() {
+    let mut p = Project::flash_example();
+    let r = solve(&p);
+    assert!(!r.failed(), "{:?}", r.issues);
+    let mol = |j: usize| {
+        let x = r.states[j];
+        x.mass.unwrap() * rate_scale(MASS.len() + VOLUME.len() + 5, p.data, x.mix).1
+    };
+    assert!((mol(1) - 2.801724).abs() < 1e-4);
+    let rho = r.states[1].phase_density.unwrap();
+    assert!(rho > 10. && rho < 20. && r.states[2].phase_density.unwrap() > 400.);
+    assert_eq!(
+        p.streams[1]
+            .phase_rate(MASS.len(), p.data, r.states[1].mix, Some(rho))
+            .1,
+        VOLUME[0].1 / rho
+    );
+    assert!((mol(1) + mol(2) - 100.).abs() < 1e-6);
+    for j in 0..2 {
+        let component = |i: usize| r.states[i].mass.unwrap() * r.states[i].mix.unwrap()[j];
+        assert!((component(1) + component(2) - component(0)).abs() < 1e-9);
+    }
+    p.units[1].spec.flash.as_mut().unwrap().kpa = 100.;
+    assert!(solve(&p).failed());
 }

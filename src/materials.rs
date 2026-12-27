@@ -89,6 +89,31 @@ impl Panel {
                 } else {
                     ui.label("Enter a name and heat capacity. Add the properties for your feed type below.");
                 }
+                if p.mass_only {
+                    ui.collapsing("Peng–Robinson hydrocarbons", |ui| {
+                        ui.weak("Adds identity and molar mass for a binary flash.");
+                        ui.horizontal_wrapped(|ui| {
+                            for &(name, _, _, _, mw) in &thermo::HC {
+                                if ui
+                                    .add_enabled(
+                                        p.index(name).is_none(),
+                                        Button::new(format!("+ {name}")),
+                                    )
+                                    .clicked()
+                                {
+                                    self.add(
+                                        p,
+                                        &Material {
+                                            name: name.into(),
+                                            mw,
+                                            ..Default::default()
+                                        },
+                                    );
+                                }
+                            }
+                        });
+                    });
+                }
                 let d = &mut self.draft;
                 Grid::new("new_material")
                     .spacing(vec2(16., 9.))

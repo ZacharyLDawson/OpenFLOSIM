@@ -91,7 +91,7 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
         }
     });
     let i = s.rate_index();
-    let (label, f) = s.rate(i, data, mix);
+    let (label, f) = s.phase_rate(i, data, mix, state.phase_density);
     ui.horizontal(|ui| {
         if let Some(m) = &mut s.mass {
             number(ui, m, f, 0., 1e9);
@@ -105,8 +105,7 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
             .selected_text(label)
             .show_ui(ui, |ui| {
                 let mut k = 0;
-                for (name, units) in [("Mass", MASS), ("Liquid volume", VOLUME), ("Amount", MOLAR)]
-                {
+                for (name, units) in [("Mass", MASS), ("Volume", VOLUME), ("Amount", MOLAR)] {
                     ui.strong(name);
                     for (unit, _) in units {
                         if ui
@@ -114,7 +113,8 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
                                 k < MASS.len()
                                     || mix.is_some_and(|w| {
                                         if k < MASS.len() + VOLUME.len() {
-                                            s.available_density(data, w).is_some()
+                                            state.phase_density.is_some()
+                                                || s.available_density(data, w).is_some()
                                         } else {
                                             data.molar(w)
                                         }
@@ -133,6 +133,8 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
     });
     if mix.is_none() {
         ui.weak("Run for volume and molar units. Showing mass flow until composition is known.");
+    } else if state.phase_density.is_some() {
+        ui.weak("Volume uses the calculated density at this phase condition.");
     } else if mix.is_some_and(|w| s.available_density(data, w).is_none()) {
         ui.weak("Volume units need density. Enter it under Components → Project.");
     } else if i >= MASS.len() {
@@ -142,6 +144,30 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
 fn equipment_options(ui: &mut Ui, u: &mut Unit, expanded: bool, mass_only: bool) {
     let e = &mut u.equipment;
     let kind = u.kind;
+    if kind == Kind::Reactor {
+        if !mass_only {
+            ui.weak("Switch on Mass balance only for this reactor.");
+        }
+        ui.label("Reactor model");
+        let label = |v: Variant| {
+            if v == Variant::Standard {
+                "Fixed conversion".to_owned()
+            } else {
+                v.label(kind)
+            }
+        };
+        ComboBox::from_id_salt("reaction_model")
+            .selected_text(label(e.variant))
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for v in
+                    std::iter::once(Variant::Standard).chain(Variant::choices(kind).iter().copied())
+                {
+                    ui.selectable_value(&mut e.variant, v, label(v));
+                }
+            });
+        return;
+    }
     if expanded && !Variant::choices(kind).is_empty() {
         ui.label(if kind == Kind::Compressor {
             "Gas machine"
@@ -306,10 +332,76 @@ fn equipment_options(ui: &mut Ui, u: &mut Unit, expanded: bool, mass_only: bool)
         _ => {}
     }
 }
+fn reaction_editor(ui: &mut Ui, e: &mut Equipment, names: &[String]) {
+    let r = &mut e.reaction;
+    for (label, index) in [
+        ("Reactant A", &mut r.reactant),
+        ("Product B", &mut r.product),
+    ] {
+        ui.label(label);
+        ComboBox::from_id_salt(label)
+            .selected_text(
+                index
+                    .and_then(|k| names.get(k))
+                    .map_or("Select component", String::as_str),
+            )
+            .width(ui.available_width())
+            .show_ui(ui, |ui| {
+                for (k, name) in names.iter().enumerate() {
+                    ui.selectable_value(index, Some(k), name);
+                }
+            });
+    }
+    if e.variant == Variant::Equilibrium {
+        ui.weak("Ideal A ⇌ B, equal molar masses. Enter standard reaction Gibbs energy at T.");
+        ui.label("Temperature");
+        ui.add(
+            DragValue::new(&mut r.temperature_k)
+                .range(0.01..=1e5)
+                .suffix(" K"),
+        );
+        ui.label("Standard ΔG°");
+        ui.add(
+            DragValue::new(&mut r.gibbs_kj_mol)
+                .speed(0.01)
+                .suffix(" kJ/mol"),
+        );
+    } else {
+        ui.weak("Lumped A → B. Each kilogram of A converted produces one kilogram of B. Other components pass through.");
+        if e.variant == Variant::Standard {
+            ui.label("Conversion of A");
+            ui.add(
+                DragValue::new(&mut r.conversion_pct)
+                    .range(0.0..=100.)
+                    .speed(0.1)
+                    .suffix(" %"),
+            );
+        } else {
+            ui.label("First-order rate constant");
+            ui.add(
+                DragValue::new(&mut r.rate_per_s)
+                    .range(0.0..=1e9)
+                    .speed(0.001)
+                    .suffix(" 1/s"),
+            );
+            ui.label("Residence time");
+            ui.add(
+                DragValue::new(&mut r.residence_s)
+                    .range(1e-9..=1e12)
+                    .speed(0.1)
+                    .suffix(" s"),
+            );
+            ui.weak("Isothermal, constant volumetric flow.");
+        }
+    }
+}
 fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) {
     let spec = &mut u.spec;
     let kind = u.kind;
     if kind == Kind::Separator {
+        if spec.flash.is_some() {
+            return;
+        }
         let mut on = spec.cake.is_some();
         if ui
             .checkbox(&mut on, "Specify retentate / cake solids")
@@ -388,6 +480,7 @@ fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) 
         }
     }
     match kind {
+        Kind::Reactor => reaction_editor(ui, &mut u.equipment, names),
         Kind::Feed | Kind::Pump | Kind::Valve | Kind::Filter => {
             if kind == Kind::Valve && u.equipment.use_kv {
                 return;
@@ -760,6 +853,7 @@ impl App {
                             let u = &mut self.p.units[i];
                             let kind = u.kind;
                             heading(ui,&kind.label());
+                            flash_inputs(ui,u,self.advanced);
                             equipment_options(ui,u,self.advanced||self.view==2,self.p.mass_only);
                             if !self.p.mass_only || !matches!(kind,Kind::Feed|Kind::Outlet|Kind::Pump|Kind::Valve|Kind::Filter){equipment(ui,u,&mut self.p.display,&self.p.names);}
                             if let Some(saved)=&u.detached{
@@ -778,6 +872,7 @@ impl App {
                                 ui.label("Well-mixed, steady level, no accumulation.");
                             }
                             let ins = self.p.inputs(i);
+                            flash_results(ui,&self.p,&self.r,i,&ins);
                             let outputs=self.p.outputs(i);
                             let out=outputs.first().copied();
                             for j in ins.iter().copied().chain(outputs){
@@ -836,6 +931,29 @@ impl App {
             for (n, step) in steps.iter().enumerate() {
                 ui.label(format!("{}.  {step}", n + 1));
                 ui.add_space(3.);
+            }
+        }
+        if let Some(f) = self.p.units[i].spec.flash {
+            heading(ui, "Peng–Robinson flash");
+            ui.label(format!("At {:.2} K and {:.2} kPa absolute, iterate K = φ liquid / φ vapour until both phases have equal component fugacities.", f.kelvin,f.kpa));
+            if let Some(w) = ins
+                .first()
+                .and_then(|&j| self.r.states.get(j))
+                .and_then(|s| s.mix)
+            {
+                if let Ok(s) = f.split(&self.p, w) {
+                    ui.label(format!(
+                        "Rachford–Rice vapour fraction β = {:.6} mol/mol after {} iterations.",
+                        s.result.vapour, s.result.iterations
+                    ));
+                    for k in s.indices {
+                        ui.label(format!(
+                            "{} to vapour = β y / z = {:.4} %",
+                            self.p.names[k],
+                            s.recovery[k] * 100.
+                        ));
+                    }
+                }
             }
         }
         heading(ui, "Steady-state balance");
@@ -930,6 +1048,42 @@ impl App {
                 }
                 return;
             }
+            if self.p.units[i].kind == Kind::Reactor {
+                let e = &self.p.units[i].equipment;
+                let rule = &e.reaction;
+                let (Some(a), Some(b)) = (rule.reactant, rule.product) else {
+                    return;
+                };
+                let inlet = self.r.states[ins[0]];
+                let outlet = self.r.states[j];
+                let flow = outlet.mass.unwrap();
+                let net = flow * (outlet.mix.unwrap()[b] - inlet.mix.unwrap()[b]);
+                heading(ui, "Reaction balance");
+                ui.label(match e.variant {
+                    Variant::Equilibrium => "K = exp(−ΔG° / RT) = xB / xA",
+                    Variant::Cstr => "Conversion = kτ / (1 + kτ)",
+                    Variant::Pfr => "Conversion = 1 − exp(−kτ)",
+                    _ => "Conversion specified by mass",
+                });
+                if e.variant != Variant::Equilibrium && inlet.mix.unwrap()[a] > 0. {
+                    ui.label(format!(
+                        "Conversion   {:.4} %",
+                        100. * net / (flow * inlet.mix.unwrap()[a])
+                    ));
+                }
+                ui.label(format!("Net {} formed   {net:.6} kg/s", self.p.names[b]));
+                ui.label(format!(
+                    "{} out   {:.6} kg/s",
+                    self.p.names[a],
+                    flow * outlet.mix.unwrap()[a]
+                ));
+                ui.label(format!(
+                    "{} out   {:.6} kg/s",
+                    self.p.names[b],
+                    flow * outlet.mix.unwrap()[b]
+                ));
+                return;
+            }
             if self.p.units[i].kind == Kind::Compressor && !self.p.mass_only {
                 heading(ui, "Ideal gas • adiabatic");
                 let x = self.r.states[j];
@@ -987,7 +1141,13 @@ impl App {
             }
         }
         ui.separator();
-        ui.weak("Incompressible liquid. Constant mass-weighted Cp in kJ/(kg K), enthalpy reference 0 °C. No phase change, heat of mixing or shaft heating. Pressure and shaft power are calculated separately.");
+        if self.p.mass_only {
+            ui.weak("Mass balance only. Temperature and pipe pressure are excluded.");
+        } else if ins.iter().chain(&outputs).any(|&j| self.r.states[j].gas) {
+            ui.weak("Ideal gas with constant gas-phase heat capacity.");
+        } else {
+            ui.weak("Incompressible liquid. Constant mass-weighted Cp in kJ/(kg K), enthalpy reference 0 °C. No phase change, heat of mixing or shaft heating. Pressure and shaft power are calculated separately.");
+        }
     }
 }
 
@@ -1089,6 +1249,12 @@ fn stream_controls(
     composition(ui, s, state, feed, search, names, data);
     if let Some(w) = if feed { Some(s.mix) } else { state.mix } {
         ui.collapsing("Density & mass concentrations", |ui| {
+            if let Some(rho)=state.phase_density {
+                selector(ui,DENSITY,&mut display.density);
+                ui.strong(format!("Phase density   {}",quantity(DENSITY,display.density,rho)));
+                for (name,fraction) in names.iter().zip(w){if fraction>0.{ui.label(format!("{name}   {}",quantity(DENSITY,display.density,rho*fraction)));}}
+                return;
+            }
             let rho = s.available_density(data, w);
             selector(ui, DENSITY, &mut display.density);
             if feed && rho.is_none() {
@@ -1121,5 +1287,73 @@ fn stream_controls(
                 }
             }
         });
+    }
+}
+
+fn flash_inputs(ui: &mut Ui, u: &mut Unit, advanced: bool) {
+    if u.kind == Kind::Separator && (advanced || u.spec.flash.is_some()) {
+        let mut on = u.spec.flash.is_some();
+        if ui.checkbox(&mut on, "Peng–Robinson flash").changed() {
+            u.spec.flash = on.then_some(Default::default());
+            if on {
+                u.spec.product = None;
+                u.spec.cake = None;
+            }
+        }
+        if let Some(f) = &mut u.spec.flash {
+            ui.weak("Binary mass balance at fixed temperature and pressure. Top vapour, bottom liquid. No duty or hydraulics.");
+            ui.horizontal(|ui| {
+                ui.label("Temperature");
+                ui.add(
+                    DragValue::new(&mut f.kelvin)
+                        .suffix(" K")
+                        .range(1.0..=2000.)
+                        .speed(0.1),
+                );
+            });
+            ui.horizontal(|ui| {
+                ui.label("Pressure");
+                ui.add(
+                    DragValue::new(&mut f.kpa)
+                        .suffix(" kPa abs")
+                        .range(0.01..=100000.),
+                );
+            });
+            ui.collapsing("Supported hydrocarbons", |ui| {
+                for h in thermo::HC {
+                    ui.label(format!("{}    {:.4} g/mol", h.0, h.4));
+                }
+            });
+        }
+    }
+}
+fn flash_results(ui: &mut Ui, p: &Project, r: &Solution, i: usize, ins: &[usize]) {
+    if let Some(f) = p.units[i].spec.flash {
+        if let Some(w) = ins
+            .first()
+            .and_then(|j| r.states.get(*j))
+            .and_then(|x| x.mix)
+        {
+            if let Ok(split) = f.split(p, w) {
+                let a = split.result;
+                heading(ui, "Phase equilibrium");
+                ui.label(format!("Vapour    {:.4} mol %", a.vapour * 100.));
+                ui.label(format!(
+                    "{} (mol %)   V {:.3}    L {:.3}",
+                    p.names[split.indices[0]],
+                    100. * a.vapour_y,
+                    100. * a.liquid_x
+                ));
+                ui.label(format!("Z     V {:.4}    L {:.4}", a.zv, a.zl));
+                ui.label(format!(
+                    "Density (kg/m³)   V {:.3}    L {:.3}",
+                    split.density[0], split.density[1]
+                ));
+                ui.weak(format!(
+                    "{} iterations • zero binary interaction parameter",
+                    a.iterations
+                ));
+            }
+        }
     }
 }

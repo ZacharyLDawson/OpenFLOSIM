@@ -1,5 +1,5 @@
 use super::*;
-const TABS: [&str; 11] = [
+const TABS: [&str; 12] = [
     "File",
     "Home",
     "Flowsheet",
@@ -11,6 +11,7 @@ const TABS: [&str; 11] = [
     "View",
     "Customize",
     "Resources",
+    "Engineering",
 ];
 pub struct Ribbon {
     pub tab: usize,
@@ -127,6 +128,58 @@ fn group(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     ui.separator();
 }
 impl App {
+    fn engineering(&mut self, ui: &mut Ui) {
+        group(ui, "Thermodynamics", |ui| {
+            if ui
+                .button("Peng–Robinson flash")
+                .on_hover_text("Select a separator to configure a binary flash")
+                .clicked()
+            {
+                if let Some(i) = self
+                    .p
+                    .units
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, u)| u.kind == Kind::Separator)
+                    .max_by_key(|(i, _)| self.selected == Some(Item::Unit(*i)))
+                    .map(|(i, _)| i)
+                {
+                    self.locate(Item::Unit(i));
+                    self.calc = false;
+                    self.notice="Enable Peng–Robinson under separator properties in Mass balance only mode.".into();
+                } else {
+                    self.notice =
+                        "Place a separator, then enable Peng–Robinson in its properties.".into();
+                    self.place = Some(Kind::Separator);
+                    self.place_variant = Variant::Standard;
+                }
+            }
+        });
+        group(ui, "Distillation", |ui| {
+            if ui.button("Column design…").clicked() {
+                self.column.open = true;
+            }
+        });
+        group(ui, "Petroleum", |ui| {
+            if ui.button("Crude assay…").clicked() {
+                self.assay.open = true;
+            }
+        });
+        group(ui, "Heat integration", |ui| {
+            if ui.button("Rating, pinch & costs…").clicked() {
+                self.energy.open = true;
+            }
+        });
+        group(ui, "Case studies", |ui| {
+            for (page, title) in [(2, "Adjust"), (3, "Optimise"), (4, "Monte Carlo")] {
+                if ui.button(title).clicked() {
+                    self.studies.page = page;
+                    self.studies.open = true;
+                }
+            }
+        });
+    }
+
     fn view_switch(&mut self, ui: &mut Ui) {
         group(ui, "Drawing", |ui| {
             for (v, t) in VIEWS.iter().enumerate() {
@@ -260,6 +313,9 @@ impl App {
                     if !ready {
                         ui.label("Only solved paths checked");
                     }
+                    if self.r.states.iter().any(|s| s.gas) {
+                        ui.weak("Gas velocity unavailable");
+                    }
                     let flags: Vec<_> = self
                         .r
                         .states
@@ -273,7 +329,7 @@ impl App {
                         .collect();
                     group(ui, "Stream delivery limits • click to locate", |ui| {
                         if flags.is_empty() {
-                            ui.label("No exceedances");
+                            ui.label("No exceedances on checked values");
                         }
                         for j in flags {
                             if ui
@@ -310,8 +366,8 @@ impl App {
                     );
                 });
                 if ready {
-                    let power = self.r.states.iter().map(|x| x.shaft).sum::<f64>();
-                    group(ui, "Annual pumping cost", |ui| {
+                    let power = self.r.states.iter().map(|x| x.shaft.max(0.)).sum::<f64>();
+                    group(ui, "Annual motor cost • no expander credit", |ui| {
                         ui.strong(format!(
                             "{power:.3} kW × {:.0} h × {:.3} $/kWh = ${:.2}",
                             self.ribbon.hours,
@@ -320,7 +376,7 @@ impl App {
                         ));
                     });
                 } else {
-                    ui.label("Run a pump circuit to estimate annual cost.");
+                    ui.label("Solve a powered circuit to estimate annual motor cost.");
                 }
             }
             6 => {
@@ -473,7 +529,9 @@ impl App {
             }
             let temp = x.temp.map(|t| t.to_string()).unwrap_or_default();
             let w = x.mix.unwrap();
-            let rho = s.available_density(self.p.data, w);
+            let rho = x
+                .phase_density
+                .or_else(|| s.available_density(self.p.data, w));
             let concentrations = w[..self.p.names.len()]
                 .iter()
                 .map(|fraction| {
@@ -492,9 +550,13 @@ impl App {
                 x.mass.unwrap(),
                 x.pressure.map(|v| v.to_string()).unwrap_or_default(),
                 x.pressure
+                    .filter(|_| !x.gas)
                     .map(|_| x.velocity.to_string())
                     .unwrap_or_default(),
-                x.pressure.map(|_| x.loss.to_string()).unwrap_or_default(),
+                x.pressure
+                    .filter(|_| !x.gas)
+                    .map(|_| x.loss.to_string())
+                    .unwrap_or_default(),
                 x.pressure.map(|_| x.shaft.to_string()).unwrap_or_default()
             ));
         }
@@ -578,7 +640,7 @@ impl App {
                         );
                     });
                 });
-                if !self.advanced && matches!(self.ribbon.tab, 4 | 5 | 7) {
+                if !self.advanced && matches!(self.ribbon.tab, 4 | 5 | 7 | 11) {
                     self.ribbon.tab = 1;
                 }
                 ui.add_space(3.);
@@ -586,7 +648,7 @@ impl App {
                     ui.spacing_mut().button_padding = vec2(8., 4.);
                     ui.spacing_mut().item_spacing.x = 3.;
                     for (i, t) in TABS.iter().enumerate() {
-                        if !self.advanced && matches!(i, 4 | 5 | 7) {
+                        if !self.advanced && matches!(i, 4 | 5 | 7 | 11) {
                             continue;
                         }
                         let selected = i == self.ribbon.tab;
@@ -736,6 +798,7 @@ impl App {
                                     );
                                 });
                             }
+                            11 => self.engineering(ui),
                             10 => {
                                 group(ui, "Reference", |ui| {
                                     if ui.button("Model guide").clicked() {
@@ -757,9 +820,13 @@ impl App {
                 });
             });
         Window::new("Model guide").open(&mut self.ribbon.help).show(ctx,|ui|{
+            ui.label("Simple keeps the core flowsheet controls visible. Advanced adds equipment variants, studies, design tools and pressure limit checks. P&ID shows the extended palette in either mode.");
+            ui.label("Choose Mass balance only for unspecified thermal and hydraulic data. Molar units require molar masses. Volume units require density.");
+            ui.label("Analysis counts independent mass and sensible heat constraints. At a solved separation the estimate holds the split constant. Pressures are checked separately.");
             ui.label("Place units, then drag a blue outlet to a green inlet. Leave unknown values unspecified. Run updates after edits.");
             ui.label("Supply pressure is absolute. Pipe loss uses Darcy–Weisbach and elevation. Mixing throttles to the lowest inlet pressure. Back pressure solves a single series path.");
-            ui.label("Heat exchangers use a specified net duty. Pump power is separate from sensible enthalpy. Column recoveries use the Fenske total-reflux separation factor. No vapor or utility loads are calculated.");
+            ui.label("Heat exchangers use a specified net duty. Pump power is separate from sensible enthalpy. Column recoveries use the Fenske total-reflux separation factor. A binary Peng–Robinson flash is available on separators in Mass balance only. It requires a fixed temperature and pressure.");
+            ui.label("Tank dynamics starts a local simulation with fixed boundary streams. Safety only compares solved values with your limits. This release has no relief sizing, blowdown or emergency protection model.");
             ui.label("The plot scale counts grid cells. Use pipe details for physical dimensions and elevation. Select Flowsheet to add notes.");
         });
     }
