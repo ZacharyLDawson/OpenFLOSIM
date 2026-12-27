@@ -4,6 +4,7 @@ mod inspector;
 mod materials;
 mod pdf;
 mod ribbon;
+mod worksheet;
 use drawing::*;
 use eframe::egui::*;
 use flowsim::*;
@@ -69,7 +70,11 @@ fn main() -> eframe::Result {
             cc.egui_ctx.set_style(style);
             let mut app = App::default();
             if let Some(arg) = std::env::args_os().nth(1) {
-                app.open(arg.into());
+                if arg == "--drum-filter" {
+                    app.filter_sheet = true;
+                } else {
+                    app.open(arg.into());
+                }
             }
             Ok(Box::new(app))
         }),
@@ -77,6 +82,7 @@ fn main() -> eframe::Result {
 }
 #[derive(Default)]
 struct App {
+    filter_sheet: bool,
     ribbon: ribbon::Ribbon,
     restored: bool,
     p: Project,
@@ -270,7 +276,7 @@ impl App {
             let rect = ui.max_rect();
             let offset = (rect.width() - 1030.).max(40.) / 2.;
             ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 6.)), 0., BLUE);
-            ui.allocate_new_ui(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 500.) / 2.).max(20.)))), |ui| {
+            ui.allocate_new_ui(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 565.) / 2.).max(20.)))), |ui| {
                 ui.label(RichText::new("OpenFLOSIM").size(36.).strong().color(INK));
                 ui.label(RichText::new(concat!("Chemical process simulator    /    v",env!("CARGO_PKG_VERSION"))).size(17.).color(TEAL));
                 ui.add_space(24.);
@@ -279,15 +285,16 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(251.);
-                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge"].iter().enumerate() {
+                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge","Worksheet   /   Drum filter"].iter().enumerate() {
                             if ui
                                 .add_sized(
-                                    [251., 39.],
+                                    [251., 36.],
                                     Button::new(RichText::new(*t).size(15.).color(if i == 0 { Color32::WHITE } else { INK })).fill(if i == 0 { BLUE } else { PALE }),
                                 )
                                 .clicked()
                             {
                                 match i {
+                                    7=>self.filter_sheet=true,
                                     0 => self.start(Project::default(), None),
                                     1 => {
                                         if let Some(path) = rfd::FileDialog::new().add_filter("OpenFLOSIM", &["ofsim"]).pick_file() {
@@ -321,6 +328,7 @@ impl App {
                     });
                     ui.add_space(25.);
                     ui.vertical(|ui| {
+                        if self.filter_sheet {worksheet::show(ui,&mut self.filter_sheet);return;}
                         ui.label(RichText::new("Worked example    /    Water mixer").size(18.).strong());
                         ui.label("Two water feeds at 20 °C and 80 °C mix to give 3 kg/s at 40 °C.");
                         ui.add_space(8.);

@@ -4,7 +4,9 @@ OpenFLOSIM is an open-source Windows desktop simulator for chemical engineering 
 
 ## Try a solved flowsheet
 
-Each example opens with the solver running. Change an input to recalculate, or use **Stop** to pause updates and **Run** to resume.
+Choose **Worksheet / Drum filter** on the start screen for a fixed, solved mass balance with a diagram and calculation table. The filtrate flow is 2,390.4 kg/h.
+
+Each interactive example opens with the solver running. Change an input to recalculate, or use **Stop** to pause updates and **Run** to resume.
 
 | Example | What to try |
 | --- | --- |
