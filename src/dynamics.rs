@@ -474,6 +474,7 @@ impl Tank {
 #[derive(Default)]
 pub struct Panel {
     visible: bool,
+    projection: Option<[f64; 3]>,
     tank: Option<Tank>,
     source: Option<Project>,
     index: Option<usize>,
@@ -554,6 +555,41 @@ impl Panel {
             );
             return;
         }
+        ui.collapsing("Inventory projection   /   constant density", |ui| {
+            let Some(j) = self.index.and_then(|i| p.output(i)) else {
+                ui.label("Connect a tank outlet.");
+                return;
+            };
+            let Some((rate, rho)) = r
+                .states
+                .get(j)
+                .and_then(|x| Some((x.mass?, p.streams[j].available_density(p.data, x.mix?)?)))
+            else {
+                ui.label("Solve the outlet flow and provide a density.");
+                return;
+            };
+            ui.weak("Independent of the live simulation. Inflow equals the steady outlet flow.");
+            let values = self.projection.get_or_insert([1., 0.5, 60.]);
+            Grid::new("inventory").show(ui, |ui| {
+                for (value, (label, unit)) in values.iter_mut().zip([
+                    ("Initial volume", "m³"),
+                    ("Outflow", "kg/s"),
+                    ("Elapsed time", "s"),
+                ]) {
+                    ui.label(label);
+                    ui.add(DragValue::new(value).range(0.0..=1e8).speed(0.1));
+                    ui.label(unit);
+                    ui.end_row();
+                }
+            });
+            let [volume, draw, time] = *values;
+            let v = volume + (rate - draw) * time / rho;
+            if v <= 0. {
+                ui.colored_label(AMBER, "Tank depleted");
+            } else {
+                ui.colored_label(TEAL, format!("Projected volume   {v:.4} m³"));
+            }
+        });
         let Some(tank) = &mut self.tank else {
             ui.colored_label(RED, self.issue);
             return;

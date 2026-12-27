@@ -4,7 +4,7 @@ OpenFLOSIM is an MIT-licensed Windows desktop simulator for process modelling an
 
 **Simple** keeps the main flowsheet, component editor, workbook, diagnostics and calculation steps in reach. Select **Advanced** in the top bar for the extended equipment palette, engineering studies, solver controls and limit checks. Both modes use the same project and equations. The app remembers your choice.
 
-**Model status** · Version 0.9.0 is an engineering development build. The models have limited domains and regression tests. They have no independent plant-design or safety validation. Do not rely on the results for protective devices, emergency procedures or operation of real equipment.
+**Model status** · Version 0.9.1 is an engineering development build. The models have limited domains and regression tests. They have no independent plant-design or safety validation. Do not rely on the results for protective devices, emergency procedures or operation of real equipment.
 
 ## Download for Windows
 
@@ -14,11 +14,11 @@ For the latest published build, get [OpenFLOSIM.exe from the latest release](htt
 
 Drag panel dividers to resize. Drag a tab to redock it or right-click for panel actions. Use the triangle to collapse a group, the cross to close a tab and **Panels** to bring it back. Double-click a tab to maximise it. **Esc** or **Restore layout** returns to the split view. **Panels → Reset layout** resets the saved workspace. PFD stays on the main surface. The layout is local to this Windows account and independent of saved projects.
 
-Use the **Equipment** search to narrow the palette. **Project** lists the equipment and streams already on the flowsheet. Click a feed or its stream, then use **Properties → Edit composition**. The adjacent **Mixture** menu includes component search, custom materials, concentration and reference data. Calculated streams show their results.
+Use the **Equipment** search to narrow the palette. **Project** lists the equipment and streams already on the flowsheet. The **Panels** checkboxes show or hide individual tabs. Click a feed or its stream, then use **Properties → Edit composition**. The adjacent **Mixture** menu includes component search, custom materials, concentration and reference data. The **Components** button beside the composition percentages opens the catalogue. Calculated streams show their results.
 
 ## Try a solved flowsheet
 
-Each example opens with the solver running. Change an input to recalculate, or use **Stop** to pause updates and **Run** to resume.
+Select an example to preview its **PFD**, **BFD** or **P&ID**. Click the preview or **Open example** to start with that view and the solver running. Change an input to recalculate, or use **Stop** to pause updates and **Run** to resume.
 
 | Example | What to try |
 | --- | --- |
@@ -53,6 +53,8 @@ The offline catalog contains calculated estimates from [Thermo](https://thermo.r
 Select **Mass balance only** to skip pressure and energy calculations. On a column or separator, enable **Specify purity and recovery**. Select a component in a binary feed. Overhead purity uses the total overhead mass as its denominator. The percentage sent to bottoms uses the incoming mass of the selected component. Both entries use percentages from 0 to 100. Enter 5 for a 5% loss to bottoms.
 
 In the full model, pressure warnings preserve independently specified mass flows. A pressure-driven calculation still needs a feasible pressure difference to determine an unknown flow.
+
+Open **Dynamics → Tank dynamics → Inventory projection** to enter initial volume, outflow and elapsed time for a separate constant-density estimate. These inputs do not change the transient simulation.
 
 ## Draw and solve
 

@@ -89,19 +89,40 @@ impl App {
                 self.fluids = true;
                 self.materials.check_search();
             }
-            786 => {
+            846 => {
                 self.fluids = false;
                 self.dock.reveal = Some(Pane::Pid);
             }
-            802 => self.dock.full = Some(Pane::Properties),
-            817 => {
+            862 => self.dock.full = Some(Pane::Properties),
+            877 => {
                 self.dock.full = None;
                 self.dock.pop = Some(Pane::Properties);
             }
-            900 => ctx.send_viewport_cmd(ViewportCommand::Close),
+            960 => {
+                self.dock.restore = true;
+                self.ribbon.tab = 2;
+
+                self.running = false;
+                self.paused = true;
+            }
+            965 => self.ribbon.placing_note = true,
+            989 => self.dock.hide = Some(Pane::Equipment),
+            991 => {
+                assert!(!self.dock.contains_panel(Pane::Equipment));
+                self.dock.reveal = Some(Pane::Equipment);
+            }
+            994 => assert!(self.dock.contains_panel(Pane::Equipment)),
+            995 => {
+                self.active = false;
+                self.preview = Some(Box::new(Preview::build(4)));
+                self.preview_view = 1;
+            }
+            1032 => self.preview_view = 2,
+            1070 => self.preview_view = 0,
+            1110 => ctx.send_viewport_cmd(ViewportCommand::Close),
             _ => {}
         }
-        if [700, 735, 772, 798, 812, 885].contains(&k) {
+        if [700, 735, 832, 858, 872, 945, 985, 1020, 1055, 1090].contains(&k) {
             let path = out.with_extension(format!("{k}.png"));
             ctx.request_screenshot(move |img| {
                 image::save_buffer(

@@ -78,8 +78,51 @@ fn main() -> eframe::Result {
         }),
     )
 }
+const HOME: [&str; 11] = [
+    "New flowsheet",
+    "Open project…",
+    "Example   /   Water mixer",
+    "Example   /   Pump and valve",
+    "Example   /   Distillation",
+    "Worksheet   /   Methanol",
+    "Example   /   Recycle & purge",
+    "Example   /   Membrane solids",
+    "Example   /   Tank dynamics",
+    "Example   /   Humid air recycle",
+    "Example   /   Hydrocarbon flash",
+];
+struct Preview {
+    index: usize,
+    project: Project,
+    drawing: [Drawing; 3],
+}
+impl Preview {
+    fn build(i: usize) -> Self {
+        let mut p = match i {
+            3 => Project::pump_example(),
+            4 => Project::column_example(),
+            5 => Project::worksheet(),
+            6 => Project::loop_example(),
+            7 => Project::membrane_example(),
+            8 => dynamics::example(),
+            9 => Project::air_example(),
+            10 => Project::flash_example(),
+            _ => Project::example(),
+        };
+        sync_geometry(&mut p, 0);
+        let result = solve(&p);
+        let drawing = std::array::from_fn(|view| diagram(&p, &result, view, true));
+        Self {
+            index: i,
+            project: p,
+            drawing,
+        }
+    }
+}
 #[derive(Default)]
 struct App {
+    preview: Option<Box<Preview>>,
+    preview_view: usize,
     #[cfg(feature = "ui-check")]
     probe: ui::check::Check,
     dynamics: dynamics::Panel,
@@ -300,84 +343,179 @@ impl App {
         }
     }
     fn home(&mut self, root: &mut Ui) {
-        CentralPanel::default().frame(Frame::new().fill(CHROME)).show(root, |ui| {
-            let rect = ui.max_rect();
-            let offset = (rect.width() - 1030.).max(40.) / 2.;
-            ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 6.)), 0., BLUE);
-            ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 560.) / 2.).max(20.)))), |ui| {
-                ui.label(RichText::new("OpenFLOSIM").size(36.).strong().color(INK));
-                ui.label(RichText::new(concat!("Chemical process simulator    /    v",env!("CARGO_PKG_VERSION"))).size(17.).color(TEAL));
-                ui.add_space(24.);
-                ui.separator();
-                ui.add_space(14.);
-                ui.horizontal_top(|ui| {
-                    ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
-                        ui.set_width(264.);
- ScrollArea::vertical().max_height((ui.ctx().content_rect().height()-180.).min(545.)).show(ui,|ui|{
-                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge","Example   /   Membrane solids","Example   /   Tank dynamics","Example   /   Humid air recycle","Example   /   Hydrocarbon flash"].iter().enumerate() {
-                            if ui
-                                .add_sized(
-                                    [251., 34.],
-                                    Button::new(RichText::new(*t).size(15.).color(if i == 0 { Color32::WHITE } else { INK })).fill(if i == 0 { BUTTON } else { PALE }),
-                                )
-                                .clicked()
-                            {
-                                match i {
-                                    0 => self.start(Project::default(), None),
-                                    1 => {
-                                        if let Some(path) = rfd::FileDialog::new().add_filter("OpenFLOSIM", &["ofsim"]).pick_file() {
-                                            self.open(path)
-                                        }
+        CentralPanel::default()
+            .frame(Frame::new().fill(CHROME))
+            .show(root, |ui| {
+                let rect = ui.max_rect();
+                let offset = (rect.width() - 1030.).max(40.) / 2.;
+                ui.painter().rect_filled(
+                    Rect::from_min_size(rect.min, vec2(rect.width(), 6.)),
+                    0.,
+                    BLUE,
+                );
+                ui.scope_builder(
+                    UiBuilder::new().max_rect(
+                        rect.shrink2(vec2(offset, ((rect.height() - 560.) / 2.).max(20.))),
+                    ),
+                    |ui| {
+                        ui.label(RichText::new("OpenFLOSIM").size(36.).strong().color(INK));
+                        ui.label(
+                            RichText::new(concat!(
+                                "Chemical process simulator    /    v",
+                                env!("CARGO_PKG_VERSION")
+                            ))
+                            .size(17.)
+                            .color(TEAL),
+                        );
+                        ui.add_space(24.);
+                        ui.separator();
+                        ui.add_space(14.);
+                        ui.horizontal_top(|ui| {
+                            ui.allocate_ui_with_layout(
+                                vec2(277., 390.),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.set_width(264.);
+                                    ScrollArea::vertical()
+                                        .max_height(
+                                            (ui.ctx().content_rect().height() - 180.).min(545.),
+                                        )
+                                        .show(ui, |ui| {
+                                            for (i, t) in HOME.iter().enumerate() {
+                                                if ui
+                                                    .add_sized(
+                                                        [251., 34.],
+                                                        Button::new(
+                                                            RichText::new(*t).size(15.).color(
+                                                                if i == 0 {
+                                                                    Color32::WHITE
+                                                                } else {
+                                                                    INK
+                                                                },
+                                                            ),
+                                                        )
+                                                        .fill(if i == 0 {
+                                                            BUTTON
+                                                        } else if i
+                                                            == self
+                                                                .preview
+                                                                .as_ref()
+                                                                .map_or(2, |p| p.index)
+                                                        {
+                                                            ACTIVE
+                                                        } else {
+                                                            PALE
+                                                        }),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    match i {
+                                                        0 => self.start(Project::default(), None),
+                                                        1 => {
+                                                            if let Some(path) =
+                                                                rfd::FileDialog::new()
+                                                                    .add_filter(
+                                                                        "OpenFLOSIM",
+                                                                        &["ofsim"],
+                                                                    )
+                                                                    .pick_file()
+                                                            {
+                                                                self.open(path)
+                                                            }
+                                                        }
+                                                        _ => {
+                                                            self.preview =
+                                                                Some(Box::new(Preview::build(i)))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            ui.add_space(6.);
+                                            heading(ui, "Recent projects");
+                                            let paths = recent();
+                                            if paths.is_empty() {
+                                                ui.weak("No recent files");
+                                            }
+                                            for path in paths.into_iter().take(3) {
+                                                if ui
+                                                    .link(
+                                                        path.file_name()
+                                                            .unwrap_or_default()
+                                                            .to_string_lossy(),
+                                                    )
+                                                    .on_hover_text(path.display().to_string())
+                                                    .clicked()
+                                                {
+                                                    self.open(path);
+                                                }
+                                            }
+                                            ui.colored_label(RED, &self.notice);
+                                        });
+                                },
+                            );
+                            ui.add_space(25.);
+                            ui.vertical(|ui| {
+                                let preview = self
+                                    .preview
+                                    .get_or_insert_with(|| Box::new(Preview::build(2)));
+                                let i = preview.index;
+                                ui.label(RichText::new(HOME[i]).size(19.).strong());
+                                ui.horizontal(|ui| {
+                                    for (k, v) in VIEWS.iter().enumerate() {
+                                        ui.selectable_value(&mut self.preview_view, k, *v);
                                     }
-                                    _ => {
-                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),7=>Project::membrane_example(),8=>dynamics::example(),9=>Project::air_example(),10=>Project::flash_example(),_=>Project::example()}, None);
-                                        self.selected = Some(Item::Unit(if i==2{2}else{1}));
-                                        self.calc = i == 7;
-                                        if i==8{self.selected=Some(Item::Unit(2));self.run(true);self.dynamics.open(&self.p,&self.r,self.selected);}
-                                        self.run(true);self.snapshot.clone_from(&self.p);
+                                    ui.separator();
+                                    ui.weak(format!(
+                                        "{} units   /   {} streams",
+                                        preview.project.units.len(),
+                                        preview.project.streams.len()
+                                    ));
+                                });
+                                let (rect, response) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), 300.),
+                                    Sense::click(),
+                                );
+                                ui.painter().rect_filled(rect, 3., CANVAS);
+                                ui.painter().rect_stroke(
+                                    rect,
+                                    3.,
+                                    Stroke::new(1., LINE),
+                                    StrokeKind::Inside,
+                                );
+                                let d = &preview.drawing[self.preview_view];
+                                let b = d.bounds();
+                                let z = (rect.width() / b.width()).min(rect.height() / b.height());
+                                d.paint(
+                                    &ui.painter_at(rect),
+                                    rect.center() - b.center().to_vec2() * z,
+                                    z,
+                                );
+                                if ui
+                                    .add_sized(
+                                        [158., 32.],
+                                        Button::new("Open example").fill(BUTTON),
+                                    )
+                                    .clicked()
+                                    || response.clicked()
+                                {
+                                    let view = self.preview_view;
+                                    let p = self.preview.take().unwrap().project;
+                                    self.start(p, None);
+                                    self.dock.reveal = Some(Pane::view(view));
+                                    self.selected =
+                                        Some(Item::Unit(if matches!(i, 2 | 8) { 2 } else { 1 }));
+                                    self.calc = i == 7;
+                                    self.run(true);
+                                    if i == 8 {
+                                        self.dynamics.open(&self.p, &self.r, self.selected);
                                     }
+                                    self.snapshot.clone_from(&self.p);
                                 }
-                            }
-                        }
-                        ui.add_space(6.);
-                        heading(ui, "Recent projects");
-                        let paths = recent();
-                        if paths.is_empty() {
-                            ui.weak("No recent files");
-                        }
-                        for path in paths.into_iter().take(3) {
-                            if ui
-                                .link(path.file_name().unwrap_or_default().to_string_lossy())
-                                .on_hover_text(path.display().to_string())
-                                .clicked()
-                            {
-                                self.open(path);
-                            }
-                        }
-                        ui.colored_label(RED, &self.notice);
- });
-                    });
-                    ui.add_space(25.);
-                    ui.vertical(|ui| {
-                        ui.label(RichText::new("Worked example    /    Water mixer").size(18.).strong());
-                        ui.label("Two water feeds at 20 °C and 80 °C mix to give 3 kg/s at 40 °C.");
-                        ui.add_space(8.);
-                        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 310.), Sense::click());
-                        let p = Project::example();
-                        let d = diagram(&p, &solve(&p), 0, true);
-                        let b = d.bounds();
-                        let z = (rect.width() / b.width()).min(rect.height() / b.height());
-                        ui.painter().rect_stroke(rect, 2., Stroke::new(1_f32, LINE), StrokeKind::Inside);
-                        d.paint(ui.painter(), rect.center() - b.center().to_vec2() * z, z);
-                        if response.clicked() {
-                            self.start(p, None);
-                            self.selected = Some(Item::Unit(2));
-                            self.run(true);self.snapshot.clone_from(&self.p);
-                        }
-                    });
-                });
+                            });
+                        });
+                    },
+                );
             });
-        });
     }
     fn tag(&self, i: Item) -> String {
         match i {
@@ -674,6 +812,8 @@ impl App {
                     ("Partial solution", BLUE)
                 } else if self.running {
                     ("Live • Solved", TEAL)
+                } else if self.paused {
+                    ("Stopped", AMBER)
                 } else if self.r.balance.is_some()
                     || (self.p.mass_only && !self.r.states.is_empty())
                 {
@@ -683,7 +823,9 @@ impl App {
                 };
                 ui.colored_label(c, RichText::new(t).strong());
                 ui.separator();
-                ui.label(if self.wire.is_some() {
+                ui.label(if self.ribbon.placing_note {
+                    "Click to place a note   /   Esc to cancel".to_owned()
+                } else if self.wire.is_some() {
                     "Click an inlet or empty space to finish the pipe. Esc cancels.".into()
                 } else if !self.notice.is_empty() {
                     self.notice.clone()
@@ -997,7 +1139,16 @@ impl App {
             drag = Drag::Note(i, Pos2::from(self.p.notes[i].pos) - p);
         }
         if resp.hovered() {
-            if let Some(k) = self.place {
+            if self.ribbon.placing_note {
+                ctx.set_cursor_icon(CursorIcon::Crosshair);
+                painter.text(
+                    screen(snap(p)) + vec2(10., -10.),
+                    Align2::LEFT_BOTTOM,
+                    "Place note",
+                    FontId::proportional(15.),
+                    BLUE,
+                );
+            } else if let Some(k) = self.place {
                 let mut ghost = Drawing::default();
                 ghost.equipment_symbol(k, self.place_variant, snap(p), v == 1, BLUE);
                 ghost.paint(&painter, offset, z);
@@ -1018,6 +1169,7 @@ impl App {
             if self.ribbon.placing_note {
                 self.ribbon.placing_note = false;
                 self.selected = None;
+                self.dock.reveal = Some(Pane::Properties);
                 self.ribbon.active_note = Some(self.p.notes.len());
                 self.p.notes.push(Note {
                     view: v,
@@ -1464,6 +1616,27 @@ mod tests {
             assert!(pdf.ends_with(b"%%EOF\n"));
             if let Some(folder) = std::env::var_os("OPENFLOSIM_TEST_EXPORT") {
                 write_file(&PathBuf::from(folder).join(format!("test-{v}.pdf")), &pdf).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn every_example_has_three_drawable_previews() {
+    for i in 2..HOME.len() {
+        let preview = Preview::build(i);
+        for drawing in &preview.drawing {
+            assert!(drawing.bounds().is_finite());
+            for unit in &preview.project.units {
+                assert!(
+                    drawing
+                        .0
+                        .iter()
+                        .any(|m| matches!(m,Mark::Label(_,text,..) if text==&unit.tag)),
+                    "Missing {} in {}",
+                    unit.tag,
+                    HOME[i]
+                );
             }
         }
     }

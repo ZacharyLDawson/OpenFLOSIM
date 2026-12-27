@@ -22,9 +22,6 @@ pub struct Ribbon {
     pub hours: f64,
     pub limit: f64,
     pub speed: f64,
-    pub volume: f64,
-    pub discharge: f64,
-    pub duration: f64,
     pub help: bool,
 }
 impl Default for Ribbon {
@@ -38,9 +35,6 @@ impl Default for Ribbon {
             hours: 8000.,
             limit: 300.,
             speed: 3.,
-            volume: 1.,
-            discharge: 0.5,
-            duration: 60.,
             help: false,
         }
     }
@@ -390,63 +384,13 @@ impl App {
                         self.dynamics.open(&self.p, &self.r, self.selected);
                     }
                 });
-                group(
-                    ui,
-                    "Tank inventory • initial volume, draw, elapsed time",
-                    |ui| {
-                        ui.add(
-                            DragValue::new(&mut self.ribbon.volume)
-                                .prefix("Initial volume  ")
-                                .speed(0.1)
-                                .suffix(" m³")
-                                .range(0.0..=1e6),
-                        );
-                        ui.add(
-                            DragValue::new(&mut self.ribbon.discharge)
-                                .prefix("Outflow  ")
-                                .speed(0.1)
-                                .suffix(" kg/s")
-                                .range(0.0..=1e6),
-                        );
-                        ui.add(
-                            DragValue::new(&mut self.ribbon.duration)
-                                .prefix("Elapsed time  ")
-                                .suffix(" s")
-                                .range(0.0..=1e8),
-                        );
-                    },
-                );
-                let tank = match self.selected {
-                    Some(Item::Unit(i)) if self.p.units[i].kind == Kind::Tank => Some(i),
-                    _ => self.p.units.iter().position(|u| u.kind == Kind::Tank),
-                };
-                let stream = tank.and_then(|i| self.p.output(i)).filter(|_| ready);
-                if let Some(j) = stream {
-                    let x = self.r.states[j];
-                    let net = x.mass.unwrap() - self.ribbon.discharge;
-                    let Some(rho) =
-                        self.p.streams[j].available_density(self.p.data, x.mix.unwrap())
-                    else {
-                        ui.label("Tank inventory requires outlet density.");
-                        return;
-                    };
-                    let v = self.ribbon.volume + net * self.ribbon.duration / rho;
-                    group(
-                        ui,
-                        "Constant-density projection • independent of steady state",
-                        |ui| {
-                            ui.label(format!(
-                                "{}   {net:+.3} kg/s   •   {:.4} m³",
-                                self.p.units[tank.unwrap()].tag,
-                                v.max(0.)
-                            ));
-                            if v < 0. {
-                                ui.colored_label(RED, "Tank depleted");
-                            }
-                        },
-                    );
+                if let Some(tank) = self.p.units.iter().find(|u| u.kind == Kind::Tank) {
+                    ui.label(format!(
+                        "{}   /   Open Tank dynamics to simulate level or project inventory.",
+                        tank.tag
+                    ));
                 } else {
-                    ui.label("Run a flowsheet with a tank to project its inventory.");
+                    ui.label("Add a tank and connect its inlet and outlet to start.");
                 }
             }
             7 => {
@@ -589,7 +533,7 @@ impl App {
                         ("Save", true),
                         ("Undo", !self.undo.is_empty()),
                         ("Redo", !self.redo.is_empty()),
-                        ("    Run", true),
+                        ("    Run", !self.running),
                         ("    Stop", self.running),
                     ]
                     .into_iter()
@@ -598,15 +542,20 @@ impl App {
                         if i == 3 {
                             ui.separator();
                         }
-                        let active = i == 3;
+                        let active = i >= 3 && enabled;
+                        let accent = if i == 4 {
+                            Color32::from_rgb(166, 55, 62)
+                        } else {
+                            Color32::from_rgb(19, 119, 88)
+                        };
                         let b = Button::new(RichText::new(label).size(15.).color(if active {
                             Color32::WHITE
                         } else {
                             INK
                         }))
                         .min_size(vec2(72., 30.))
-                        .fill(if active { BUTTON } else { FIELD })
-                        .stroke(Stroke::new(1_f32, if active { BUTTON } else { LINE }));
+                        .fill(if active { accent } else { FIELD })
+                        .stroke(Stroke::new(1_f32, if active { accent } else { LINE }));
                         let command = ui.add_enabled(enabled, b);
                         let icon = command.rect.left_center() + vec2(16., 0.);
                         if i == 3 {
@@ -640,6 +589,17 @@ impl App {
                             }
                         }
                     }
+                    let (text, color) = if self.running {
+                        ("Running", TEAL)
+                    } else if self.paused {
+                        ("Stopped", AMBER)
+                    } else {
+                        ("Ready", MUTED)
+                    };
+                    ui.colored_label(color, theme::title(text)).on_hover_text(
+                        "Running automatically recalculates the steady state after edits.",
+                    );
+                    ui.separator();
                     ComboBox::from_id_salt("workspace_mode")
                         .width(95.)
                         .selected_text(if self.advanced { "Advanced" } else { "Simple" })
@@ -761,12 +721,16 @@ impl App {
                             2 => {
                                 self.view_switch(ui);
                                 group(ui, "Annotations", |ui| {
-                                    if tool(ui, "Add note").clicked() {
+                                    if self.ribbon.placing_note {
+                                        ui.colored_label(BLUE, "Click to place note");
+                                        if ui.button("Cancel (Esc)").clicked() {
+                                            self.ribbon.placing_note = false;
+                                        }
+                                    } else if tool(ui, "Add note").clicked() {
                                         self.place = None;
                                         self.wire = None;
+                                        self.ribbon.active_note = None;
                                         self.ribbon.placing_note = true;
-                                        self.notice =
-                                            "Click on the drawing to place a note.".into();
                                     }
                                     if ui.button("Pipe defaults").clicked() {
                                         self.selected = None;

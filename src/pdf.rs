@@ -125,7 +125,7 @@ pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
                 }
                 .unwrap();
             }
-            Mark::Label(p, t, s, c) => {
+            Mark::Label(p, t, s, c, _) => {
                 let (x, y) = map(*p);
                 let size = s * scale;
                 let (font, text) = glyphs.encode(t);

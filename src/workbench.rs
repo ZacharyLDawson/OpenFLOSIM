@@ -126,30 +126,40 @@ pub struct LayoutState {
     tree: Option<DockState<Pane>>,
     pub full: Option<Pane>,
     pub reveal: Option<Pane>,
+    pub hide: Option<Pane>,
     pub pop: Option<Pane>,
     pub restore: bool,
     save_on_release: bool,
     stored: Vec<u8>,
     cameras: [Option<(Vec2, f32)>; 3],
 }
+impl LayoutState {
+    pub fn contains_panel(&self, pane: Pane) -> bool {
+        self.tree
+            .as_ref()
+            .is_none_or(|tree| tree.find_tab(&pane).is_some())
+    }
+}
 impl App {
     pub fn pane_menu(&mut self, ui: &mut Ui) {
         ui.menu_button("Panels", |ui| {
+            ui.strong("Show or hide panels");
             for pane in PANES {
-                let visible = self
-                    .dock
-                    .tree
-                    .as_ref()
-                    .is_none_or(|d| d.find_tab(&pane).is_some());
-                if ui
-                    .button(format!(
-                        "{}  {}",
-                        if visible { "✓" } else { "  " },
-                        pane.label()
-                    ))
-                    .clicked()
-                {
-                    self.dock.reveal = Some(pane);
+                if pane == Pfd {
+                    ui.separator();
+                    if ui.button("Focus flowsheet (PFD)").clicked() {
+                        self.dock.reveal = Some(Pfd);
+                        ui.close();
+                    }
+                    continue;
+                }
+                let mut shown = self.dock.contains_panel(pane);
+                if ui.checkbox(&mut shown, pane.label()).changed() {
+                    if shown {
+                        self.dock.reveal = Some(pane);
+                    } else {
+                        self.dock.hide = Some(pane);
+                    }
                     ui.close();
                 }
             }
@@ -192,6 +202,13 @@ impl App {
             self.switch_view(0);
             self.fit = true;
             self.dock.save_on_release = true;
+        }
+        if let Some(tab) = self.dock.hide.take() {
+            if let Some(path) = tree.find_tab(&tab) {
+                let _ = tree.remove_tab(path);
+                self.dock.full = None;
+                self.dock.save_on_release = true;
+            }
         }
         if let Some(tab) = self.dock.reveal.take() {
             self.dock.full = None;

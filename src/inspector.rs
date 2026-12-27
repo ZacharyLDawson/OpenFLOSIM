@@ -616,8 +616,13 @@ fn composition(
     search: &mut String,
     names: &[String],
     data: Data,
+    manage: &mut bool,
 ) {
-    heading(ui, "Composition");
+    ui.horizontal_wrapped(|ui| {
+        ui.label(theme::title("Composition"));
+        *manage = ui.button("Components…").clicked();
+    });
+    ui.separator();
     let molar = (if feed { Some(s.mix) } else { state.mix }).is_some_and(|w| data.molar(w));
     let mut mole = s.mole && molar;
     ui.horizontal(|ui| {
@@ -715,7 +720,7 @@ impl App {
             return;
         }
         Window::new("Components")
-            .default_size([760.,365.]).default_pos(ctx.content_rect().center()-vec2(380.,215.)).vscroll(true)
+            .default_size([790.,565.]).default_pos(ctx.content_rect().center()-vec2(395.,285.)).vscroll(true)
             .open(&mut self.fluids)
             .show(ctx, |ui| {
                 let panel=&mut self.materials;
@@ -881,7 +886,12 @@ impl App {
                             });
                         });
                     }else if ui.button("View components").clicked(){self.materials.tab=0;self.fluids=true;}
-                    stream_controls(ui,s,state,feed,self.p.data,&mut self.p.display,self.p.mass_only,self.view,&mut self.search,&self.p.names);
+                    let mut manage=false;
+                    stream_controls(ui,s,state,feed,self.p.data,&mut self.p.display,self.p.mass_only,self.view,&mut self.search,&self.p.names,&mut manage);
+                    if manage {
+                        if feed {self.materials.for_feed(j,s,1);}else{self.materials.tab=1;}
+                        self.fluids=true;
+                    }
                     ui.collapsing("Pipe details", |ui| pipe(ui, &mut s.pipe));
                     if let Some(i) = s.to {
                         if ui.button("Disconnect inlet").clicked() {
@@ -1136,6 +1146,7 @@ fn stream_controls(
     view: usize,
     search: &mut String,
     names: &[String],
+    manage: &mut bool,
 ) {
     ComboBox::from_label("Line type")
         .selected_text(format!("{:?}", s.role))
@@ -1220,7 +1231,7 @@ fn stream_controls(
         }
         ui.weak("Tags add drawing symbols only. Clear a tag to remove its symbol.");
     }
-    composition(ui, s, state, feed, search, names, data);
+    composition(ui, s, state, feed, search, names, data, manage);
     if let Some(w) = if feed { Some(s.mix) } else { state.mix } {
         ui.collapsing("Density & mass concentrations", |ui| {
             if let Some(rho)=state.phase_density {

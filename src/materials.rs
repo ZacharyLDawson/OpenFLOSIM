@@ -12,6 +12,7 @@ pub struct Panel {
     feed: Option<usize>,
     reload: bool,
     related: bool,
+    chosen: usize,
     amounts: Mix,
     mole: bool,
     balance: usize,
@@ -35,7 +36,18 @@ impl Panel {
             .iter()
             .enumerate()
             {
-                if ui.selectable_value(&mut self.tab, i, *label).clicked() {
+                if i > 0 {
+                    ui.separator();
+                }
+                if ui
+                    .add(
+                        Button::selectable(self.tab == i, *label)
+                            .stroke(Stroke::new(1., if self.tab == i { BLUE } else { LINE }))
+                            .min_size(vec2(0., 28.)),
+                    )
+                    .clicked()
+                {
+                    self.tab = i;
                     self.message.clear();
                     self.reload = true;
                 }
@@ -200,9 +212,12 @@ impl Panel {
                 .changed()
             {
                 self.related = false;
+                self.chosen = 0;
             }
             if ui.button("Clear").clicked() {
                 self.query.clear();
+                self.chosen = 0;
+                self.related = false;
             }
         });
         let mut matches = search::find(&self.query);
@@ -229,21 +244,108 @@ impl Panel {
         if matches.is_empty() {
             ui.label("No matches. Use Custom material to add a new compound.");
         }
-        ScrollArea::vertical().id_salt(("catalog",&self.query)).max_height(340.).show_rows(ui,48.,matches.len(),|ui,range|{
-            for i in range{
-                let record=matches[i];let m=&record.material;
-                let used=p.index(&m.name).is_some();
-                ui.push_id(i,|ui|ui.horizontal(|ui|{
-                    if ui.add_enabled(!used && p.names.len()<N,Button::new(if used{"Added"}else{"+ Add"}).min_size(vec2(65.,30.))).clicked(){self.add(p,m);}
-                    ui.vertical(|ui|{
-                        ui.horizontal(|ui|{ui.strong(&m.name);ui.weak(&m.reference);ui.colored_label(BLUE,if record.gas{"Gas"}else{"Liquid"});});
-                        if record.gas{
-                            ui.label(format!("{:.4} g/mol    ·    Gas Cp {:.4} kJ/(kg K)    ·    NIST    ·    No liquid data",m.mw,m.cp));
-                        }else{
-                            ui.label(format!("ρ {:.3} kg/m³     Cp {:.4} kJ/(kg K)     μ {:.5} mPa s     {}",m.rho,m.cp,m.mu,if m.mw==0.{"Bulk solution".into()}else{format!("{:.4} g/mol",m.mw)}));
+        if matches.is_empty() {
+            return;
+        }
+        if self.chosen >= matches.len() {
+            self.chosen = 0;
+        }
+        ui.columns(2, |cols| {
+            let left = &mut cols[0];
+            left.label(theme::title("Component"));
+            ScrollArea::vertical()
+                .id_salt(("catalog", &self.query, self.related))
+                .max_height(248.)
+                .auto_shrink([false, false])
+                .show_rows(left, 26., matches.len(), |ui, range| {
+                    for i in range {
+                        let m = &matches[i].material;
+                        if ui
+                            .add(
+                                Button::selectable(i == self.chosen, &m.name)
+                                    .min_size(vec2(0., 26.))
+                                    .truncate(),
+                            )
+                            .on_hover_text(&m.reference)
+                            .clicked()
+                        {
+                            self.chosen = i;
                         }
-                    });
-                }));
+                    }
+                });
+            let record = matches[self.chosen];
+            let m = &record.material;
+            let ui = &mut cols[1];
+            ui.label(theme::title(&m.name).color(BLUE));
+            ui.separator();
+            let mut identity = m.reference.split('·').map(str::trim);
+            let cas = identity.next().unwrap_or_default();
+            let formula = identity.next().unwrap_or_default();
+            Grid::new("reference_values")
+                .striped(true)
+                .spacing(vec2(14., 7.))
+                .show(ui, |ui| {
+                    for (key, value) in [
+                        (
+                            "Phase",
+                            if record.gas { "Gas" } else { "Liquid" }.to_owned(),
+                        ),
+                        ("CAS number", cas.to_owned()),
+                        ("Formula", formula.to_owned()),
+                        (
+                            "Molar mass",
+                            if m.mw > 0. {
+                                format!("{:.4} g/mol", m.mw)
+                            } else {
+                                "Bulk solution".into()
+                            },
+                        ),
+                        ("Heat capacity", format!("{:.4} kJ/(kg K)", m.cp)),
+                        (
+                            "Density",
+                            if record.gas {
+                                "Unavailable".into()
+                            } else {
+                                format!("{:.3} kg/m³", m.rho)
+                            },
+                        ),
+                        (
+                            "Viscosity",
+                            if record.gas {
+                                "Unavailable".into()
+                            } else {
+                                format!("{:.5} mPa s", m.mu)
+                            },
+                        ),
+                    ] {
+                        ui.weak(key);
+                        ui.label(if value.is_empty() {
+                            "—".into()
+                        } else {
+                            value
+                        });
+                        ui.end_row();
+                    }
+                });
+            ui.separator();
+            let used = p.index(&m.name).is_some();
+            if ui
+                .add_enabled(
+                    !used && p.names.len() < N,
+                    Button::new(if used {
+                        "In project"
+                    } else {
+                        "+ Add to project"
+                    })
+                    .fill(BUTTON)
+                    .min_size(vec2(142., 30.)),
+                )
+                .clicked()
+            {
+                self.add(p, m);
+            }
+            if record.gas {
+                ui.weak("NIST gas heat capacity at 25 °C");
             }
         });
     }

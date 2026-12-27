@@ -7,7 +7,7 @@ pub const VIEWS: [&str; 3] = ["PFD", "BFD", "P&ID"];
 pub enum Mark {
     Line(Vec<Pos2>, Color32, f32),
     Area(Vec<Pos2>, Color32, Color32),
-    Label(Pos2, String, f32, Color32),
+    Label(Pos2, String, f32, Color32, Option<f32>),
 }
 #[derive(Default)]
 pub struct Drawing(pub Vec<Mark>);
@@ -31,7 +31,7 @@ impl Drawing {
         )
     }
     pub fn text(&mut self, p: Pos2, t: impl Into<String>, size: f32, c: Color32) {
-        self.0.push(Mark::Label(p, t.into(), size, c));
+        self.0.push(Mark::Label(p, t.into(), size, c, None));
     }
     pub fn paint(&self, painter: &Painter, origin: Pos2, z: f32) {
         let map = |p: &Pos2| origin + p.to_vec2() * z;
@@ -50,16 +50,28 @@ impl Drawing {
                         Stroke::new((1.4 * z).max(1.), *c),
                     ));
                 }
-                Mark::Label(p, t, size, c) => {
+                Mark::Label(p, t, size, c, limit) => {
+                    let mut px =
+                        (size * z)
+                            .round()
+                            .max(if z < 0.55 || limit.is_some() { 1. } else { 12. });
+                    if let Some(width) = limit {
+                        let available = width * z;
+                        while px > 1.
+                            && painter
+                                .layout_no_wrap(t.clone(), FontId::proportional(px), *c)
+                                .size()
+                                .x
+                                > available
+                        {
+                            px -= 1.;
+                        }
+                    }
                     painter.text(
                         map(p),
                         Align2::CENTER_CENTER,
                         t,
-                        FontId::proportional(if z < 0.55 {
-                            (size * z).round().max(1.)
-                        } else {
-                            (size * z).round().max(12.)
-                        }),
+                        FontId::proportional(px),
                         *c,
                     );
                 }
@@ -75,7 +87,7 @@ impl Drawing {
                         r.extend_with(*p)
                     }
                 }
-                Mark::Label(p, t, size, _) => {
+                Mark::Label(p, t, size, _, _) => {
                     r = r.union(Rect::from_center_size(
                         *p,
                         vec2(t.len() as f32 * size * 0.6, *size * 1.3),
@@ -93,7 +105,17 @@ impl Drawing {
         let at = |x, y| p + vec2(x, y);
         if bfd {
             self.rect(Rect::from_center_size(p, vec2(84., 48.)), PALE, c);
-            self.text(p, k.label(), if k.label().len() > 10 { 9. } else { 14. }, c);
+            let label = k.label();
+            let mut line = |point, text: &str| {
+                self.0
+                    .push(Mark::Label(point, text.into(), 12., c, Some(75.)))
+            };
+            if let Some((first, second)) = label.split_once(' ') {
+                line(p - vec2(0., 9.), first);
+                line(p + vec2(0., 9.), second);
+            } else {
+                line(p, &label);
+            }
             return;
         }
         match k {
@@ -364,7 +386,11 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
             path[2].lerp(path[3], 0.5)
         } else if a.y == b.y && path.len() == 4 {
             a.lerp(b, 0.5)
-        } else if two_products && !near_source && path.len() == 4 && b.x - path[2].x >= 100. {
+        } else if two_products
+            && !near_source
+            && path.len() == 4
+            && b.x - path[2].x >= path[1].x - a.x
+        {
             path[2].lerp(b, 0.5)
         } else {
             a.lerp(path[1], 0.5)
@@ -393,13 +419,30 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         } else {
             format!("{title} · {:?}", s.role)
         };
-        let label_offset = if v == 2 && two_products && s.lower && !near_source {
+        // Short horizontal runs leave too little space between the elbow
+        // and the outlet tag. Keep the readout beside the vertical leg.
+        let beside = v == 0
+            && two_products
+            && !s.pin
+            && path.len() == 4
+            && (b.y - a.y).abs() >= 100.
+            && (path[1].x - a.x).abs().max((b.x - path[2].x).abs()) < 120.;
+        let label_anchor = if beside {
+            path[1].lerp(path[2], 0.5) + vec2(70., 0.)
+        } else {
+            mid
+        };
+        let label_offset = if beside {
+            vec2(0., -14.)
+        } else if two_products && s.lower && v != 2 {
+            vec2(0., 14.)
+        } else if v == 2 && two_products && s.lower && !near_source {
             // Keep the lower branch label away from the upper port.
             vec2(0., 16.)
         } else {
             vec2(0., -height)
         };
-        d.text(mid + label_offset, title, 13., c);
+        d.text(label_anchor + label_offset, title, 13., c);
         if v == 2 {
             d.instrumentation(s, mid);
             if s.pipe.rise != 0. {
@@ -450,12 +493,15 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
             } else if labels {
                 for (k, t) in values.iter().enumerate() {
                     if let Some(t) = t {
-                        let dy = if two_products && !s.lower && mid.y == a.y {
-                            -52. + 19. * k as f32
+                        let dy = if beside {
+                            6. + 19. * k as f32
+                        } else if two_products {
+                            let sign = if s.lower { 1. } else { -1. };
+                            sign * (33. + 19. * k as f32)
                         } else {
                             16. + 19. * k as f32
                         };
-                        d.text(mid + vec2(0., dy), t, 13., TEAL);
+                        d.text(label_anchor + vec2(0., dy), t, 13., TEAL);
                     }
                 }
             }
