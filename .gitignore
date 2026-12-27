@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.vs/
+*.user
+*.exe
+*.pdb
+build/
+dist/
+Thumbs.db
+Desktop.ini
