@@ -78,7 +78,7 @@ fn main() -> eframe::Result {
         }),
     )
 }
-const HOME: [&str; 11] = [
+const HOME: [&str; 12] = [
     "New flowsheet",
     "Open project…",
     "Example   /   Water mixer",
@@ -90,6 +90,7 @@ const HOME: [&str; 11] = [
     "Example   /   Tank dynamics",
     "Example   /   Humid air recycle",
     "Example   /   Hydrocarbon flash",
+    "Example   /   Cooling water P&ID",
 ];
 struct Preview {
     index: usize,
@@ -107,6 +108,8 @@ impl Preview {
             8 => dynamics::example(),
             9 => Project::air_example(),
             10 => Project::flash_example(),
+            11 => serde_json::from_slice(include_bytes!("../examples/CW-001.ofsim"))
+                .expect("Cooling water example"),
             _ => Project::example(),
         };
         sync_geometry(&mut p, 0);
@@ -424,6 +427,9 @@ impl App {
                                                             }
                                                         }
                                                         _ => {
+                                                            if i == 11 {
+                                                                self.preview_view = 2;
+                                                            }
                                                             self.preview =
                                                                 Some(Box::new(Preview::build(i)))
                                                         }

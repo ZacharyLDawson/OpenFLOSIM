@@ -4,7 +4,7 @@ OpenFLOSIM is an MIT-licensed Windows desktop simulator for process modelling an
 
 **Simple** keeps the main flowsheet, component editor, workbook, diagnostics and calculation steps in reach. Select **Advanced** in the top bar for the extended equipment palette, engineering studies, solver controls and limit checks. Both modes use the same project and equations. The app remembers your choice.
 
-**Model status** · Version 0.9.3 is an engineering development build. The models have limited domains and regression tests. They have no independent plant-design or safety validation. Do not rely on the results for protective devices, emergency procedures or operation of real equipment.
+**Model status** · Version 0.9.4 is an engineering development build. The models have limited domains and regression tests. They have no independent plant-design or safety validation. Do not rely on the results for protective devices, emergency procedures or operation of real equipment.
 
 ## Download for Windows
 
@@ -24,6 +24,7 @@ Select an example to preview its **PFD**, **BFD** or **P&ID**. Click the preview
 | --- | --- |
 | Methanol worksheet | Split 1,500 kg/h of 40 wt % methanol and 60 wt % water. Recover 95% of the methanol overhead at 92 wt % purity. The overhead flow is 619.57 kg/h. Bottoms contain 30.00 kg/h of methanol and 850.43 kg/h of water. |
 | Recycle & purge | A 1 kg/s fresh feed mixes with 1 kg/s of recycle. A 0.5 kg/s bypass rejoins the heated branch. The purge leaves at 1 kg/s and 30 °C. |
+| [Cooling water P&ID](examples/CW-001.ofsim) | Explore eight parallel cooling trains and a common recycle. Zoom in for instrument tags. Loop pressure is unresolved and control signals are schematic. |
 | [Humid air recycle](examples/Humid%20air%20recycle.ofsim) | A 110 mol/h feed gives 100 mol/h product, 10 mol/h condensate and 550 mol/h recycle. Inspect the specified component recoveries. This example excludes dew point and cooling duty. |
 | [Binary flash](examples/Binary%20flash.ofsim) | At 300 K and 600 kPa absolute, an equimolar propane and n-butane feed of 100 kmol/h gives about 2.802 kmol/h vapour. Select the drum to adjust conditions. |
 | [Tank dynamics](examples/Tank%20dynamics.ofsim) | Select the tank and choose **Dynamics → Tank dynamics**. Change inlet flow and try Fill PID, Start-up or Feed trip. |
