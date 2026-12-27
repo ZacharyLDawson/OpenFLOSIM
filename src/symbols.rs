@@ -14,7 +14,7 @@ impl Drawing {
             origin: p,
             colour: c,
         };
-        if kind != Kind::Splitter && kind != Kind::Column {
+        if !matches!(kind, Kind::Splitter | Kind::Column | Kind::Mixer) {
             pen.path(&[(-42., 0.), (42., 0.)]);
         }
         match kind {
@@ -84,10 +84,11 @@ impl Drawing {
             Kind::Column => pen.column(v),
             Kind::HeatExchanger => pen.exchanger(v),
             Kind::Mixer => {
-                pen.box_at(0., 0., 54., 32.);
-                for x in [-26., -8., 10.] {
-                    pen.path(&[(x, -15.), (x + 16., 15.)]);
-                    pen.path(&[(x, 15.), (x + 16., -15.)]);
+                // The inlet arrows land at x = -42 and span y = -18 to +18.
+                pen.box_at(0., 0., 84., 52.);
+                for x in [-39., -13., 13.] {
+                    pen.path(&[(x, -24.), (x + 26., 24.)]);
+                    pen.path(&[(x, 24.), (x + 26., -24.)]);
                 }
             }
             Kind::Splitter => {
