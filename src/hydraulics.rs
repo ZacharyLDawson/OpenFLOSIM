@@ -1,7 +1,19 @@
 use super::*;
 
-fn change(u: &Unit) -> f64 {
+fn change(u: &Unit, rho: f64, mass: f64) -> f64 {
+    let equipment = &u.equipment;
+    let flow = mass * 3600. / rho;
     match u.kind {
+        Kind::Pump if equipment.use_curve => rho * 9.80665 * equipment.head(flow) / 1000.,
+        Kind::Valve if equipment.use_kv => {
+            // Liquid Kv convention: m³/h of water at a 1 bar drop.
+            let drop = 100. * (rho / 1000.) * (flow / equipment.effective_kv()).powi(2);
+            if equipment.variant == Variant::Check {
+                -drop - equipment.cracking_kpa
+            } else {
+                -drop
+            }
+        }
         Kind::Pump => u.spec.pressure,
         Kind::Valve | Kind::Filter => -u.spec.pressure,
         _ => 0.,
@@ -40,7 +52,7 @@ fn invalid(a: Pipe) -> bool {
 }
 pub fn specify_flows(p: &Project, r: &mut Solution) {
     for (j, s) in p.streams.iter().enumerate() {
-        if invalid(s.pipe) {
+        if !gas::path(p, s) && invalid(s.pipe) {
             r.issue(vec![Item::Stream(j)],"Check pipe dimensions. Length must cover elevation and roughness must be smaller than bore.",true);
         }
     }
@@ -53,7 +65,6 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
         };
         let mut chain = Vec::new();
         let mut index = i;
-        let mut inlet = 0.;
         while p.units[index].kind != Kind::Feed {
             let ins = p.inputs(index);
             if ins.len() != 1
@@ -72,22 +83,21 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
             }
             chain.push(ins[0]);
             index = p.streams[ins[0]].from;
-            inlet += change(&p.units[index]);
         }
-        inlet += p.units[index].spec.pressure;
+        let inlet = p.units[index].spec.pressure;
         let w = p.streams[*chain.last().unwrap()].mix;
+        let rho = p.data.density(w);
         let outlet = |m| {
-            inlet
-                - chain
-                    .iter()
-                    .map(|j| pipe(p.data, w, m, p.streams[*j].pipe).0)
-                    .sum::<f64>()
+            chain.iter().fold(inlet, |pressure, &j| {
+                let stream = &p.streams[j];
+                pressure + change(&p.units[stream.from], rho, m) - pipe(p.data, w, m, stream.pipe).0
+            })
         };
         let mut high = 1.;
         while outlet(high) > target && high < 1e9 {
             high *= 2.;
         }
-        if outlet(0.) <= target || outlet(high) > target {
+        if !outlet(0.).is_finite() || outlet(0.) <= target || outlet(high) > target {
             r.issue(
                 vec![Item::Unit(i)],
                 "No positive flow at this back pressure. Check pump rise, elevation and friction.",
@@ -103,6 +113,13 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
             } else {
                 high = mid
             }
+        }
+        if chain.iter().any(|&j| {
+            let unit = &p.units[p.streams[j].from];
+            unit.kind == Kind::Pump && change(unit, rho, high) < 0.
+        }) {
+            r.issue(vec![Item::Unit(i)], "The operating point exceeds the pump curve. Check speed, flow range or back pressure.", true);
+            continue;
         }
         if let Some(&j) = chain
             .iter()
@@ -121,7 +138,7 @@ pub fn calculate(p: &Project, r: &mut Solution) {
     for _ in 0..p.streams.len() {
         let mut progress = false;
         for (j, s) in p.streams.iter().enumerate() {
-            if blocked[j] || r.states[j].pressure.is_some() {
+            if gas::path(p, s) || blocked[j] || r.states[j].pressure.is_some() {
                 continue;
             }
             let u = &p.units[s.from];
@@ -142,14 +159,18 @@ pub fn calculate(p: &Project, r: &mut Solution) {
             let (drop, v) = pipe(p.data, w, mass, s.pipe);
             x.loss = drop;
             x.velocity = v;
-            let pressure = inlet + change(u) - drop;
+            let rho = p.data.density(w);
+            let delta = change(u, rho, mass);
+            let pressure = inlet + delta - drop;
             x.pressure = Some(pressure);
             if u.kind == Kind::Pump {
-                x.shaft = mass / p.data.density(w) * u.spec.pressure / u.spec.efficiency;
+                x.shaft = mass / rho * delta / u.spec.efficiency;
             }
             if !pressure.is_finite()
                 || pressure <= 0.
-                || inlet + change(u) <= 0.
+                || inlet + delta <= 0.
+                || (u.kind == Kind::Pump
+                    && (delta < 0. || !(0.0..=1.).contains(&u.spec.efficiency)))
                 || inlet <= 0.
                 || !x.shaft.is_finite()
             {
@@ -157,7 +178,12 @@ pub fn calculate(p: &Project, r: &mut Solution) {
                 x.shaft = 0.;
                 x.velocity = 0.;
                 x.loss = 0.;
-                r.issue(vec![Item::Stream(j),Item::Unit(s.from)],"Invalid absolute pressure or pump input. Check bore, flow, elevation and pressure settings. Mass and thermal results remain available.",true);
+                let message = if u.kind == Kind::Pump && delta < 0. {
+                    "Flow exceeds pump curve. Increase speed or check the zero-head flow."
+                } else {
+                    "Invalid absolute pressure or pump input. Check bore, flow, elevation and pressure settings. Mass and thermal results remain available."
+                };
+                r.issue(vec![Item::Stream(j), Item::Unit(s.from)], message, true);
                 blocked[j] = true;
                 continue;
             }
@@ -248,4 +274,27 @@ fn bad_pipe_is_local() {
     assert!(!r.failed(), "{r:?}");
     assert!(r.states[0].pressure.is_none());
     assert!(close(r.states[1].pressure.unwrap(), 145.));
+}
+
+#[test]
+fn curve_and_valve_reverse_solve() {
+    let mut p = Project::pump_example();
+    let pump = &mut p.units[1].equipment;
+    pump.use_curve = true;
+    pump.speed = 80.;
+    let valve = &mut p.units[2].equipment;
+    valve.use_kv = true;
+    valve.opening = 50.;
+    let rho = p.data.rho[0];
+    let mass = rho * 5. / 3600.;
+    let rise = change(&p.units[1], rho, mass);
+    assert!(close(rise, rho * 9.80665 * 15. * (0.64 - 0.0625) / 1000.));
+    assert!(close(change(&p.units[2], rho, mass), -25. * rho / 1000.));
+    p.units[3].spec.target = None;
+    p.streams[0].mass = Some(mass);
+    let result = solve(&p);
+    assert!(close(result.states[1].shaft, mass / rho * rise / 0.75));
+    p.units[3].spec.target = Some(result.states[2].pressure.unwrap());
+    p.streams[0].mass = None;
+    assert!(close(solve(&p).states[0].mass.unwrap(), mass));
 }

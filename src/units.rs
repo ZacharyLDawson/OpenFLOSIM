@@ -124,23 +124,32 @@ impl Stream {
     pub fn density(&self, data: Data, w: Mix) -> f64 {
         self.density.unwrap_or_else(|| data.density(w))
     }
-    /// `rate_scale` for this stream, honouring a measured density.
+    pub fn available_density(&self, data: Data, w: Mix) -> Option<f64> {
+        self.density
+            .or_else(|| data.has_density(w).then(|| data.density(w)))
+            .filter(|rho| rho.is_finite() && *rho > 0.)
+    }
     pub fn rate(&self, i: usize, data: Data, w: Option<Mix>) -> (&'static str, f64) {
-        let (label, f) = rate_scale(i, data, w);
-        match (self.density, w) {
-            (Some(rho), Some(w)) if (MASS.len()..MASS.len() + VOLUME.len()).contains(&i) => {
-                (label, f * data.density(w) / rho)
-            }
-            _ => (label, f),
+        if let Some(&(unit, factor)) = i
+            .checked_sub(MASS.len())
+            .and_then(|index| VOLUME.get(index))
+        {
+            return w
+                .and_then(|mix| self.available_density(data, mix))
+                .map(|rho| (unit, factor / rho))
+                .unwrap_or(MASS[0]);
         }
+        rate_scale(i, data, w)
     }
     /// Change composition and density together. When a measured density is
     /// involved, a flow entered by volume keeps its volume.
     pub fn apply_mixture(&mut self, data: Data, w: Mix, density: Option<f64>) {
         let volume = (MASS.len()..MASS.len() + VOLUME.len()).contains(&self.rate_index());
         if volume && (self.density.is_some() || density.is_some()) {
-            let ratio = density.unwrap_or_else(|| data.density(w)) / self.density(data, self.mix);
-            self.mass = self.mass.map(|m| m * ratio);
+            let new = density.or_else(|| data.has_density(w).then(|| data.density(w)));
+            if let (Some(before), Some(after)) = (self.available_density(data, self.mix), new) {
+                self.mass = self.mass.map(|m| m * after / before);
+            }
         }
         self.mix = w;
         self.density = density;
@@ -149,7 +158,9 @@ impl Stream {
     pub fn set_density(&mut self, data: Data, density: Option<f64>, balance: usize) -> bool {
         let mut w = self.mix;
         if self.concentration {
-            let rho = self.density(data, w);
+            let Some(rho) = self.available_density(data, w) else {
+                return false;
+            };
             let amounts = w.map(|x| x * rho);
             let Some(next) = data.from_concentrations_at(amounts, balance, density) else {
                 return false;
@@ -179,6 +190,9 @@ pub fn rate_scale(i: usize, data: Data, w: Option<Mix>) -> (&'static str, f64) {
     let w = w.unwrap();
     let i = i - MASS.len();
     if let Some(&(u, f)) = VOLUME.get(i) {
+        if !data.has_density(w) {
+            return MASS[0];
+        }
         return (u, f / data.density(w));
     }
     let Some(&(u, f)) = MOLAR.get(i - VOLUME.len()) else {
@@ -217,4 +231,58 @@ fn conversions() {
             assert!(*f > 0. && close(13.7 * f / f, 13.7));
         }
     }
+}
+
+#[test]
+fn mass_only_custom_components_need_only_properties_used_by_their_units() {
+    let mut p = Project::example();
+    let air = Material {
+        name: "Dry air".into(),
+        mw: 28.97,
+        ..Default::default()
+    };
+    assert!(p.add_material(&air).is_err());
+    p.mass_only = true;
+    p.add_material(&air).unwrap();
+    p.add_material(&Material {
+        name: "Custom".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let s = &mut p.streams[0];
+    s.mix = base([0., 1., 0., 0.], 0.);
+    s.mass = Some(0.02897);
+    let molar = MASS.len() + VOLUME.len();
+    assert_eq!(
+        s.total_flow(p.data, Some(s.mix), s.mass.unwrap()),
+        "0.029 kg/s"
+    );
+    s.flow_unit = Some(molar);
+    assert_eq!(
+        s.total_flow(p.data, Some(s.mix), s.mass.unwrap()),
+        "1.000 mol/s"
+    );
+    assert_eq!(s.rate(MASS.len(), p.data, Some(s.mix)), MASS[0]);
+    assert!(s.available_density(p.data, s.mix).is_none());
+    assert!(!p.data.has_cp(s.mix));
+    assert!(p.data.from_concentrations(s.mix, 0).is_none());
+    let bulk = base([0., 0., 1., 0.], 0.);
+    assert_eq!(s.rate(molar, p.data, Some(bulk)), MASS[0]);
+    let water = base([1., 0., 0., 0.], 0.);
+    assert!(close(p.data.density(water), 997.));
+    let mut loaded: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert!(loaded.valid());
+    let result = solve(&loaded);
+    assert!(!result.failed(), "{result:?}");
+    assert!(close(result.states[2].mass.unwrap(), 1.02897));
+    assert!(result.states[2].heat().is_none());
+    loaded.mass_only = false;
+    let failed = solve(&loaded);
+    assert!(failed.failed());
+    assert!(failed
+        .issues
+        .iter()
+        .any(|issue| issue.message.contains("Dry air") && issue.message.contains("density")));
+    loaded.streams[0].mix = water;
+    assert!(!solve(&loaded).failed());
 }

@@ -1,9 +1,13 @@
 #![windows_subsystem = "windows"]
 mod drawing;
+mod dynamics;
+mod energy;
 mod inspector;
 mod materials;
 mod pdf;
 mod ribbon;
+mod studies;
+mod thermo;
 use drawing::*;
 use eframe::egui::*;
 use flowsim::*;
@@ -77,6 +81,11 @@ fn main() -> eframe::Result {
 }
 #[derive(Default)]
 struct App {
+    dynamics: dynamics::Panel,
+    advanced: bool,
+    studies: studies::Panel,
+    energy: energy::Panel,
+    paused: bool,
     ribbon: ribbon::Ribbon,
     restored: bool,
     p: Project,
@@ -87,6 +96,9 @@ struct App {
     running: bool,
     selected: Option<Item>,
     place: Option<Kind>,
+    place_variant: Variant,
+    equipment_search: String,
+    equipment_family: Option<Kind>,
     drag: Option<Drag>,
     wire: Option<Drag>,
     view: usize,
@@ -194,6 +206,7 @@ impl App {
     fn start(&mut self, mut p: Project, path: Option<PathBuf>) {
         sync_geometry(&mut p, 0);
         *self = Self {
+            advanced: self.advanced,
             snapshot: p.clone(),
             p,
             path,
@@ -270,7 +283,7 @@ impl App {
             let rect = ui.max_rect();
             let offset = (rect.width() - 1030.).max(40.) / 2.;
             ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 6.)), 0., BLUE);
-            ui.allocate_new_ui(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 500.) / 2.).max(20.)))), |ui| {
+            ui.allocate_new_ui(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 560.) / 2.).max(20.)))), |ui| {
                 ui.label(RichText::new("OpenFLOSIM").size(36.).strong().color(INK));
                 ui.label(RichText::new(concat!("Chemical process simulator    /    v",env!("CARGO_PKG_VERSION"))).size(17.).color(TEAL));
                 ui.add_space(24.);
@@ -279,7 +292,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(251.);
-                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge","Example   /   Membrane solids"].iter().enumerate() {
+                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge","Example   /   Membrane solids","Example   /   Tank dynamics","Example   /   Humid air recycle"].iter().enumerate() {
                             if ui
                                 .add_sized(
                                     [251., 34.],
@@ -295,21 +308,22 @@ impl App {
                                         }
                                     }
                                     _ => {
-                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),7=>Project::membrane_example(),_=>Project::example()}, None);
+                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),7=>Project::membrane_example(),8=>dynamics::example(),9=>Project::air_example(),_=>Project::example()}, None);
                                         self.selected = Some(Item::Unit(if i==2{2}else{1}));
                                         self.calc = i == 7;
+                                        if i==8{self.selected=Some(Item::Unit(2));self.run(true);self.dynamics.open(&self.p,&self.r,self.selected);}
                                         self.run(true);self.snapshot.clone_from(&self.p);
                                     }
                                 }
                             }
                         }
-                        ui.add_space(17.);
+                        ui.add_space(6.);
                         heading(ui, "Recent projects");
                         let paths = recent();
                         if paths.is_empty() {
                             ui.weak("No recent files");
                         }
-                        for path in paths {
+                        for path in paths.into_iter().take(3) {
                             if ui
                                 .link(path.file_name().unwrap_or_default().to_string_lossy())
                                 .on_hover_text(path.display().to_string())
@@ -350,6 +364,9 @@ impl App {
     }
     fn run(&mut self, live: bool) {
         self.running = live;
+        if live {
+            self.paused = false;
+        }
         self.past = false;
         self.notice.clear();
         let next = solve(&self.p);
@@ -420,6 +437,26 @@ impl App {
         self.focus = None;
         self.wire = None;
         self.editing = false;
+        let mut indices = vec![None; self.p.streams.len()];
+        let mut next = 0;
+        for (j, s) in self.p.streams.iter().enumerate() {
+            if self.selected == Some(Item::Stream(j))
+                || self.selected == Some(Item::Unit(s.from))
+                || s.to.is_some_and(|i| self.selected == Some(Item::Unit(i)))
+            {
+                continue;
+            }
+            indices[j] = Some(next);
+            next += 1;
+        }
+        self.p.links.retain_mut(|link| {
+            let (Some(source), Some(target)) = (indices[link.source], indices[link.target]) else {
+                return false;
+            };
+            link.source = source;
+            link.target = target;
+            true
+        });
         match self.selected.take() {
             Some(Item::Stream(j)) => {
                 self.p.streams.remove(j);
@@ -443,46 +480,107 @@ impl App {
         self.drag = None;
     }
     fn left(&mut self, ctx: &Context) {
-        SidePanel::left("tree").exact_width(195.).show(ctx, |ui| {
+        let expanded = self.advanced || self.view == 2;
+        let width = if expanded { 237. } else { 195. };
+        SidePanel::left("tree").exact_width(width).show(ctx, |ui| {
             heading(ui, "Equipment");
+            let kinds = [
+                Kind::Feed,
+                Kind::Mixer,
+                Kind::Tank,
+                Kind::HeatExchanger,
+                Kind::Pump,
+                Kind::Compressor,
+                Kind::Valve,
+                Kind::Filter,
+                Kind::Splitter,
+                Kind::Separator,
+                Kind::Column,
+                Kind::Outlet,
+            ];
+            if expanded {
+                ui.add(
+                    TextEdit::singleline(&mut self.equipment_search)
+                        .desired_width(ui.available_width())
+                        .hint_text("Search equipment…"),
+                );
+                let label = self
+                    .equipment_family
+                    .map(Kind::label)
+                    .unwrap_or_else(|| "All equipment".to_owned());
+                ComboBox::from_id_salt("equipment_family")
+                    .width(ui.available_width())
+                    .selected_text(label)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.equipment_family, None, "All equipment");
+                        for k in kinds {
+                            if !Variant::choices(k).is_empty() {
+                                ui.selectable_value(&mut self.equipment_family, Some(k), k.label());
+                            }
+                        }
+                    });
+            }
+            let query = self.equipment_search.trim().to_lowercase();
             ScrollArea::vertical()
                 .id_salt("palette")
                 .max_height((ui.available_height() * 0.60).max(110.))
                 .show(ui, |ui| {
-                    for k in [
-                        Kind::Feed,
-                        Kind::Mixer,
-                        Kind::Tank,
-                        Kind::HeatExchanger,
-                        Kind::Pump,
-                        Kind::Valve,
-                        Kind::Filter,
-                        Kind::Splitter,
-                        Kind::Separator,
-                        Kind::Column,
-                        Kind::Outlet,
-                    ] {
-                        let (r, resp) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::click());
-                        if resp.hovered() || self.place == Some(k) {
+                    let mut rows = 0;
+                    let basics = kinds.map(|kind| (kind, Variant::Standard));
+                    let variants = kinds.into_iter().flat_map(|kind| {
+                        Variant::choices(kind)
+                            .iter()
+                            .map(move |&variant| (kind, variant))
+                    });
+                    for (k, variant) in basics.into_iter().chain(variants) {
+                        if !expanded && variant != Variant::Standard {
+                            continue;
+                        }
+                        let label = variant.label(k);
+                        if expanded
+                            && (self.equipment_family.is_some_and(|family| family != k)
+                                || !(label.to_lowercase().contains(&query)
+                                    || k.label().to_lowercase().contains(&query)))
+                        {
+                            continue;
+                        }
+                        rows += 1;
+                        let active = self.place == Some(k) && self.place_variant == variant;
+                        let (r, resp) = ui.allocate_exact_size(
+                            vec2(ui.available_width(), if expanded { 26. } else { 22. }),
+                            Sense::click(),
+                        );
+                        if resp.hovered() || active {
                             ui.painter()
                                 .rect_filled(r, 2., Color32::from_rgb(213, 232, 248));
                         }
                         let mut icon = Drawing::default();
-                        icon.symbol(k, Pos2::ZERO, false, INK);
-                        icon.paint(ui.painter(), r.left_center() + vec2(24., 0.), 0.29);
+                        icon.equipment_symbol(k, variant, Pos2::ZERO, false, INK);
+                        icon.paint(
+                            ui.painter(),
+                            r.left_center() + vec2(22., 0.),
+                            if expanded { 0.34 } else { 0.29 },
+                        );
+                        let font = if label.len() > 22 { 12. } else { 14. };
                         ui.painter().text(
-                            r.left_center() + vec2(52., 0.),
+                            r.left_center() + vec2(46., 0.),
                             Align2::LEFT_CENTER,
-                            k.label(),
-                            FontId::proportional(14.),
+                            &label,
+                            FontId::proportional(font),
                             INK,
                         );
-                        if resp.clicked() {
+                        if resp
+                            .on_hover_text(format!("{label}  ·  {} model", k.label()))
+                            .clicked()
+                        {
                             self.wire = None;
                             self.ribbon.placing_note = false;
-                            self.place = if self.place == Some(k) { None } else { Some(k) };
+                            self.place = if active { None } else { Some(k) };
+                            self.place_variant = variant;
                         }
+                    }
+                    if rows == 0 {
+                        ui.weak("No matches in this group.");
                     }
                 });
             ui.separator();
@@ -556,7 +654,7 @@ impl App {
                 ui.label(if self.wire.is_some(){"Click an inlet or empty space to finish the pipe. Esc cancels.".into()}else if !self.notice.is_empty() {
                     self.notice.clone()
                 } else if let Some(k) = self.place {
-                    format!("Click to place {k:?}   •   Esc cancels")
+                    format!("Click to place {}   •   Esc cancels", self.place_variant.label(k))
                 } else {
                     "Click or drag an outlet to connect   •   Wheel to zoom   •   Drag canvas to pan   •   Del to remove".into()
                 });
@@ -583,7 +681,7 @@ impl App {
                 if !self.r.failed() && !self.r.states.is_empty(){
                     let mut focus=None;
                     Grid::new("results").striped(true).spacing(vec2(17.,2.)).show(ui,|ui|{
-                        let headers:&[&str]=if self.p.mass_only{&["Stream","Destination","Total flow","Component flows","Composition by mass"]}else{&["Stream","Destination","Total flow","Temperature","Pressure","Enthalpy flow","Velocity","Composition by mass"]};
+                        let headers:&[&str]=if self.p.mass_only{&["Stream","Destination","Total flow","Component flows","Composition"]}else{&["Stream","Destination","Total flow","Temperature","Pressure","Enthalpy flow","Velocity","Composition"]};
                         for &t in headers{
                             ui.strong(t);
                         }
@@ -597,17 +695,33 @@ impl App {
                             ui.colored_label(TEAL,x.mass.map(|m|s.total_flow(self.p.data,x.mix,m)).unwrap_or_default());
                             if self.p.mass_only{
                                 let w=x.mix.unwrap();
-                                ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {}",self.p.names[k],flow(s,w[k]*x.mass.unwrap()))).collect::<Vec<_>>().join(" / "));
+                                ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {}",self.p.names[k],component_flow(s,self.p.data,w,k,x.mass.unwrap()))).collect::<Vec<_>>().join(" / "));
                             }else{
                             ui.colored_label(TEAL,x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"Unknown".into()));
                             ui.label(x.pressure.map(|p|format!("{} abs",quantity(PRESSURE,self.p.display.pressure,p))).unwrap_or_default());
                             ui.label(x.heat().map(|q|quantity(POWER,self.p.display.duty,q)).unwrap_or_default());
                             ui.label(if x.pressure.is_some(){format!("{:.2} m/s",x.velocity)}else{"Unavailable".into()});}
                             if let Some(w)=x.mix{
-                                ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",self.p.names[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
+                                let (fractions,basis) = if s.mole && self.p.data.molar(w) {
+                                    (convert(w,true,self.p.data.mw),"mol")
+                                } else {
+                                    (w,"wt")
+                                };
+                                ui.label(self.p.names.iter().zip(fractions).filter(|(_,v)|*v>0.)
+                                    .map(|(name,f)|format!("{name} {:.2} {basis}%",f*100.))
+                                    .collect::<Vec<_>>().join(" / "));
                             }
-                            if let Some(w)=x.mix{let c=w.map(|v|v*s.density(self.p.data,w));
- ui.label(self.p.names.iter().enumerate().filter(|(k,_)|w[*k]>0.).map(|(k,n)|format!("{n} {}",quantity(DENSITY,self.p.display.density,c[k]))).collect::<Vec<_>>().join(" / "));}
+                            if let Some(w) = x.mix {
+                                if let Some(rho) = s.available_density(self.p.data, w) {
+                                    let values = self.p.names.iter().enumerate()
+                                        .filter(|(k, _)| w[*k] > 0.)
+                                        .map(|(k, name)| format!("{name} {}", quantity(DENSITY, self.p.display.density, w[k] * rho)))
+                                        .collect::<Vec<_>>().join(" / ");
+                                    ui.label(values);
+                                } else {
+                                    ui.weak("Density required");
+                                }
+                            }
                             ui.end_row();
                         }
                     });
@@ -862,7 +976,7 @@ impl App {
                 if resp.hovered() {
                     if let Some(k) = self.place {
                         let mut ghost = Drawing::default();
-                        ghost.symbol(k, snap(p), v == 1, BLUE);
+                        ghost.equipment_symbol(k, self.place_variant, snap(p), v == 1, BLUE);
                         ghost.paint(&painter, offset, z);
                         ctx.set_cursor_icon(CursorIcon::Crosshair);
                     } else if hit.is_some() {
@@ -893,6 +1007,7 @@ impl App {
                         self.ribbon.active_note = Some(i);
                     } else if let Some(k) = self.place.take() {
                         let i = self.p.add(k, snap(p).into());
+                        self.p.units[i].equipment.variant = self.place_variant;
                         self.select(Item::Unit(i));
                     } else if let Some(item) = hit {
                         self.select(item);
@@ -1043,7 +1158,10 @@ impl eframe::App for App {
                     self.pending = None;
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 } else {
-                    *self = Self::default();
+                    *self = Self {
+                        advanced: self.advanced,
+                        ..Self::default()
+                    };
                 }
             }
             ctx.request_repaint();
@@ -1097,6 +1215,11 @@ impl eframe::App for App {
         self.inspector(ctx);
         self.canvas(ctx);
         self.fluid_data(ctx);
+        self.dynamics.show(ctx, &self.p, &self.r);
+        self.studies.show(ctx, &mut self.p, &self.r, self.advanced);
+        if self.advanced {
+            self.energy.show(ctx, &self.p, &self.r);
+        }
         if self.p != self.snapshot {
             sync_geometry(&mut self.p, self.view);
             if !self.editing {
@@ -1110,6 +1233,12 @@ impl eframe::App for App {
             self.notice.clear();
             self.editing = ctx.input(|i| i.pointer.primary_down());
             if self.running {
+                self.run(true);
+            } else if !self.paused
+                && !self.p.streams.is_empty()
+                && self.p.streams.iter().all(|s| s.to.is_some())
+                && !solve(&self.p).failed()
+            {
                 self.run(true);
             } else {
                 self.r = Solution::default();

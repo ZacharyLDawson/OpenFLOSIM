@@ -1,4 +1,10 @@
+mod air;
+mod balances;
+pub use balances::*;
+mod equipment;
+mod gas;
 mod hydraulics;
+pub use equipment::*;
 mod units;
 pub use units::*;
 mod recycle;
@@ -55,12 +61,16 @@ pub struct Material {
 }
 impl Material {
     pub fn valid(&self) -> bool {
+        self.valid_for(false) && self.rho > 0. && self.mu > 0.
+    }
+    fn valid_for(&self, mass_only: bool) -> bool {
         !self.name.trim().is_empty()
             && !self.name.contains(['\r', '\n'])
             && (0.0..=1e9).contains(&self.mw)
             && [self.rho, self.cp, self.mu]
                 .iter()
-                .all(|v| *v > 0. && *v <= 1e6)
+                .all(|v| (0.0..=1e6).contains(v))
+            && (mass_only || (self.cp > 0. && (self.mw > 0. || (self.rho > 0. && self.mu > 0.))))
     }
 }
 pub fn catalog() -> &'static [Material] {
@@ -174,6 +184,7 @@ pub enum Kind {
     #[serde(alias = "Heater")]
     HeatExchanger,
     Pump,
+    Compressor,
     Valve,
     Separator,
     Column,
@@ -203,6 +214,7 @@ impl Kind {
             Self::Tank => "T",
             Self::HeatExchanger => "E",
             Self::Pump => "PU",
+            Self::Compressor => "K",
             Self::Valve => "V",
             Self::Column => "D",
             Self::Separator => "SEP",
@@ -222,6 +234,8 @@ impl Kind {
 pub type Point = [f32; 2];
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Unit {
+    #[serde(default)]
+    pub equipment: Equipment,
     #[serde(default)]
     pub detached: Option<Stream>,
     #[serde(default)]
@@ -340,6 +354,14 @@ impl Default for Data {
     }
 }
 impl Data {
+    // Zero means unspecified, as it does for molar mass. Only components
+    // actually present in this stream need a property value.
+    pub fn has_density(&self, w: Mix) -> bool {
+        w.iter().zip(self.rho).all(|(x, rho)| *x == 0. || rho > 0.)
+    }
+    pub fn has_cp(&self, w: Mix) -> bool {
+        w.iter().zip(self.cp).all(|(x, cp)| *x == 0. || cp > 0.)
+    }
     pub fn concentrations(self, w: Mix) -> Mix {
         let rho = self.density(w);
         w.map(|x| x * rho)
@@ -354,7 +376,11 @@ impl Data {
         let Some(rho) = density else {
             return self.from_concentrations(c, balance);
         };
-        if balance >= N || !(rho > 0.) || c.iter().any(|v| !v.is_finite() || *v < 0.) {
+        if balance >= N
+            || !rho.is_finite()
+            || rho <= 0.
+            || c.iter().any(|v| !v.is_finite() || *v < 0.)
+        {
             return None;
         }
         c[balance] = 0.;
@@ -372,7 +398,10 @@ impl Data {
             return None;
         }
         c[balance] = 0.;
-        let remaining = 1. - c.iter().zip(self.rho).map(|(v, r)| v / r).sum::<f64>();
+        if self.rho[balance] <= 0. || !self.has_density(c) {
+            return None;
+        }
+        let remaining = 1. - self.specific_volume(c);
         if remaining < -1e-12 {
             return None;
         }
@@ -384,8 +413,16 @@ impl Data {
     pub fn molar(&self, w: Mix) -> bool {
         w.iter().zip(self.mw).all(|(v, m)| *v == 0. || m > 0.)
     }
+    fn specific_volume(&self, amounts: Mix) -> f64 {
+        amounts
+            .iter()
+            .zip(self.rho)
+            .filter(|(amount, _)| **amount > 0.)
+            .map(|(amount, rho)| amount / rho)
+            .sum()
+    }
     pub fn density(self, w: Mix) -> f64 {
-        1. / (0..N).map(|k| w[k] / self.rho[k]).sum::<f64>()
+        1. / self.specific_volume(w)
     }
     pub fn viscosity(self, w: Mix) -> f64 {
         (0..N).map(|k| w[k] * self.mu[k]).sum::<f64>() / 1000.
@@ -403,6 +440,8 @@ pub struct Note {
 }
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub links: Vec<FlowLink>,
     #[serde(default = "names")]
     pub names: Vec<String>,
     #[serde(default)]
@@ -420,6 +459,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
+            links: vec![],
             names: vec!["Water".into()],
             display: Default::default(),
             mass_only: false,
@@ -498,8 +538,11 @@ impl Project {
         if k >= N {
             return Err("Project limit reached (32 components).");
         }
-        if !m.valid() {
-            return Err("Enter a name, positive density, heat capacity and viscosity. Molar mass is optional.");
+        if !m.valid_for(self.mass_only) {
+            if self.mass_only {
+                return Err("Enter a name and use positive values for any properties you specify.");
+            }
+            return Err("Enter a name and heat capacity. Add density and viscosity for liquids or molar mass for a direct compressor feed.");
         }
         if self
             .names
@@ -544,6 +587,7 @@ impl Project {
             }
         }
         self.units.push(Unit {
+            equipment: Equipment::default(),
             detached: None,
             spec: Spec {
                 recovery,
@@ -777,7 +821,13 @@ impl Project {
     }
     pub fn valid(&self) -> bool {
         let ok = |p: &Point| p.iter().all(|v| v.abs() < 1e6);
-        (1..=N).contains(&self.names.len())
+        self.links.iter().all(|l| {
+            l.source < self.streams.len()
+                && l.target < self.streams.len()
+                && l.source != l.target
+                && l.factor.is_finite()
+                && l.offset.is_finite()
+        }) && (1..=N).contains(&self.names.len())
             && self.data.mw.iter().all(|m| (0.0..=1e9).contains(m))
             && self
                 .streams
@@ -790,7 +840,7 @@ impl Project {
                 .iter()
                 .chain(&self.data.rho)
                 .chain(&self.data.mu)
-                .all(|x| *x > 0. && *x <= 1e6)
+                .all(|x| (0.0..=1e6).contains(x))
             && self.units.iter().all(|u| u.pos.iter().all(ok))
             && self.streams.iter().all(|s| {
                 s.density.is_none_or(|d| d > 0. && d <= 1e6)
@@ -812,6 +862,7 @@ pub struct State {
     pub pressure: Option<f64>,
     pub loss: f64,
     pub velocity: f64,
+    pub gas: bool,
     pub shaft: f64,
     pub mass: Option<f64>,
     pub temp: Option<f64>,
@@ -946,6 +997,41 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
         if feed && (!close(s.mix.iter().sum(), 1.) || s.mix.iter().any(|v| *v < 0.)) {
             r.issue(vec![Stream(j)], "Feed percentages must sum to 100%.", false);
         }
+        if feed && !p.mass_only {
+            let ideal_gas = s.to.is_some_and(|i| p.units[i].kind == Kind::Compressor);
+            for (k, name) in p.names.iter().enumerate() {
+                if s.mix[k] <= 0. {
+                    continue;
+                }
+                let required: &[(&str, f64)] = if ideal_gas {
+                    &[
+                        ("molar mass", p.data.mw[k]),
+                        ("heat capacity", p.data.cp[k]),
+                    ]
+                } else {
+                    &[
+                        ("density", p.data.rho[k]),
+                        ("heat capacity", p.data.cp[k]),
+                        ("viscosity", p.data.mu[k]),
+                    ]
+                };
+                let missing: Vec<_> = required
+                    .iter()
+                    .copied()
+                    .filter_map(|(property, value)| (value == 0.).then_some(property))
+                    .collect();
+                if !missing.is_empty() {
+                    r.issue(
+                        vec![Stream(j), Unit(s.from)],
+                        &format!(
+                            "Enter {} for {name} in Components → Project or select Mass balance only.",
+                            missing.join(", ")
+                        ),
+                        false,
+                    );
+                }
+            }
+        }
     }
     let mut equations = vec![];
     let mut splits = vec![];
@@ -972,6 +1058,20 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
                 },
                 false,
             );
+        }
+        if u.kind == Kind::Compressor && ok && nout == 1 {
+            let a = &p.streams[ins[0]];
+            let b = &p.streams[out.unwrap()];
+            if p.units[a.from].kind != Kind::Feed
+                || !b.to.is_some_and(|k| {
+                    p.units[k].kind == Kind::Outlet
+                        && (p.mass_only || p.units[k].spec.target.is_none())
+                })
+                || a.role == LineRole::Recycle
+                || b.role == LineRole::Recycle
+            {
+                r.issue(vec![Unit(i)],"Gas machines require Feed → machine → Outlet. Clear outlet back pressure and recycle lines.",false);
+            }
         }
         if u.kind.products() == 2 {
             if nout == 2 && ok {
@@ -1004,7 +1104,7 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
     // Alternate inverse flow propagation and forward component balances.
     for _ in 0..=p.streams.len() {
         let mut progress = false;
-        for (_, ins, o, duty) in &equations {
+        for (idx, ins, o, duty) in &equations {
             if r.states[*o].mix.is_none() {
                 if let Some(w) = r.states[ins[0]].mix {
                     if ins.iter().all(|j| r.states[*j].mix == Some(w)) {
@@ -1026,7 +1126,7 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
             // Two unknown flows can be determined together from total mass and
             // sensible enthalpy when the composition and temperatures are known.
             if let [(a, sa), (b, sb)] = missing[..] {
-                if p.mass_only {
+                if p.mass_only || p.units[*idx].kind == Kind::Compressor {
                     continue;
                 }
                 let h = |j: usize| Some(p.data.cp(r.states[j].mix?) * r.states[j].temp?);
@@ -1197,7 +1297,21 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
             progress = true;
         }
         if !progress {
+            if r.states.iter().any(|x| x.mass.is_none()) && balances::propagate(p, &mut r) {
+                continue;
+            }
             break;
+        }
+    }
+    for link in &p.links {
+        if let (Some(x), Some(y)) = (r.states[link.source].mass, r.states[link.target].mass) {
+            if !close(y, link.factor * x + link.offset) {
+                r.issue(
+                    vec![Stream(link.source), Stream(link.target)],
+                    "Set conflicts with the stream flows. Free the target or edit the link.",
+                    false,
+                );
+            }
         }
     }
     for (j, state) in r.states.iter().enumerate() {
@@ -1243,14 +1357,25 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
         );
         return r;
     }
-    for x in &mut r.states {
-        x.cp = p.data.cp(x.mix.unwrap());
-    }
     if p.mass_only {
         for x in &mut r.states {
             x.temp = None;
         }
         return r;
+    }
+    for x in &mut r.states {
+        x.cp = p.data.cp(x.mix.unwrap());
+    }
+    for (i, ins, o, q) in &mut equations {
+        if p.units[*i].kind == Kind::Compressor {
+            match gas::apply(p, &mut r, *i, ins[0], *o) {
+                Ok(power) => *q = power,
+                Err(message) => {
+                    r.issue(vec![Unit(*i), Stream(ins[0]), Stream(*o)], message, false);
+                    return r;
+                }
+            }
+        }
     }
     if report_pressure {
         hydraulics::calculate(p, &mut r);
@@ -1321,7 +1446,8 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
         let w = x.mix.unwrap();
         let has = |name| p.index(name).is_some_and(|k| w[k] > 0.);
         let reference = FLUIDS.map(has);
-        if (has("Water") || has("Methanol")) && (has("Benzene") || has("Toluene")) {
+        let gas_path = gas::path(p, s);
+        if !gas_path && (has("Water") || has("Methanol")) && (has("Benzene") || has("Toluene")) {
             r.issue(
                 vec![Stream(j)],
                 "Use water / methanol or benzene / toluene for thermal calculations.",
@@ -1338,11 +1464,11 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
         };
         if !t.is_finite() || t <= -273.15 {
             r.issue(vec![Stream(j)], "Check absolute temperature.", false);
-        } else if p
-            .names
-            .iter()
-            .enumerate()
-            .any(|(k, n)| w[k] > 0. && !FLUIDS.contains(&n.as_str()))
+        } else if !gas_path
+            && p.names
+                .iter()
+                .enumerate()
+                .any(|(k, n)| w[k] > 0. && !FLUIDS.contains(&n.as_str()))
             && (t - 25.).abs() > 5.
         {
             r.issue(vec![Stream(j)],"Constant properties assumed away from 25 °C. Check liquid phase and property data at this temperature.",true);
@@ -1354,7 +1480,7 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
         } else {
             10.0..=70.0
         };
-        if !range.contains(&t) && reference.contains(&true) {
+        if !gas_path && !range.contains(&t) && reference.contains(&true) {
             r.issue(
                 vec![Stream(j)],
                 "Outside classroom liquid model. Use 1–95 °C for water, 10–55 °C for methanol mixtures or 10–70 °C for aromatics.",

@@ -196,6 +196,22 @@ impl App {
             && self.r.states.iter().all(|x| x.pressure.is_some());
         match self.ribbon.tab {
             3 => {
+                group(ui, "Balances", |ui| {
+                    if ui.button("Degrees of freedom").clicked() {
+                        self.studies.open = true;
+                        self.studies.page = 0;
+                    }
+                    if self.advanced {
+                        if ui.button("Optimise").clicked() {
+                            self.studies.open = true;
+                            self.studies.page = 3;
+                        }
+                        if ui.button("Monte Carlo").clicked() {
+                            self.studies.open = true;
+                            self.studies.page = 4;
+                        }
+                    }
+                });
                 group(ui, "Summaries", |ui| {
                     if tool(ui, "Workbook").clicked() {
                         self.workbook = true;
@@ -273,6 +289,11 @@ impl App {
                 }
             }
             5 => {
+                group(ui, "Engineering", |ui| {
+                    if ui.button("Rating, pinch & costs…").clicked() {
+                        self.energy.open = true;
+                    }
+                });
                 group(ui, "Electricity • assumed ideal motor", |ui| {
                     ui.add(
                         DragValue::new(&mut self.ribbon.price)
@@ -303,6 +324,12 @@ impl App {
                 }
             }
             6 => {
+                group(ui, "Transient model", |ui| {
+                    if ui.button("Tank dynamics…").clicked() {
+                        self.run(true);
+                        self.dynamics.open(&self.p, &self.r, self.selected);
+                    }
+                });
                 group(
                     ui,
                     "Tank inventory • initial volume, draw, elapsed time",
@@ -337,8 +364,13 @@ impl App {
                 if let Some(j) = stream {
                     let x = self.r.states[j];
                     let net = x.mass.unwrap() - self.ribbon.discharge;
-                    let v = self.ribbon.volume
-                        + net * self.ribbon.duration / self.p.data.density(x.mix.unwrap());
+                    let Some(rho) =
+                        self.p.streams[j].available_density(self.p.data, x.mix.unwrap())
+                    else {
+                        ui.label("Tank inventory requires outlet density.");
+                        return;
+                    };
+                    let v = self.ribbon.volume + net * self.ribbon.duration / rho;
                     group(
                         ui,
                         "Constant-density projection • independent of steady state",
@@ -358,6 +390,14 @@ impl App {
                 }
             }
             7 => {
+                group(ui, "Balance tools", |ui| {
+                    for (i, name) in ["Degrees of freedom", "Set", "Adjust"].iter().enumerate() {
+                        if ui.button(*name).clicked() {
+                            self.studies.open = true;
+                            self.studies.page = i;
+                        }
+                    }
+                });
                 group(ui, "Equation specifications", |ui| {
                     if ui.button("Show calculation").clicked() {
                         self.calc = true;
@@ -432,10 +472,14 @@ impl App {
                 tag.insert(0, '\'');
             }
             let temp = x.temp.map(|t| t.to_string()).unwrap_or_default();
-            let rho = s.density(self.p.data, x.mix.unwrap());
-            let concentrations = x.mix.unwrap().map(|w| w * rho)[..self.p.names.len()]
+            let w = x.mix.unwrap();
+            let rho = s.available_density(self.p.data, w);
+            let concentrations = w[..self.p.names.len()]
                 .iter()
-                .map(f64::to_string)
+                .map(|fraction| {
+                    rho.map(|value| (fraction * value).to_string())
+                        .unwrap_or_default()
+                })
                 .collect::<Vec<_>>()
                 .join(",");
             let fractions = x.mix.unwrap()[..self.p.names.len()]
@@ -502,10 +546,20 @@ impl App {
                                 }
                                 1 | 2 => self.restore(i == 2),
                                 3 => self.run(true),
-                                _ => self.running = false,
+                                _ => {
+                                    self.running = false;
+                                    self.paused = true;
+                                }
                             }
                         }
                     }
+                    ComboBox::from_id_salt("workspace_mode")
+                        .width(95.)
+                        .selected_text(if self.advanced { "Advanced" } else { "Simple" })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.advanced, false, "Simple");
+                            ui.selectable_value(&mut self.advanced, true, "Advanced");
+                        });
                     ui.checkbox(&mut self.p.mass_only, "Mass balance only")
                         .on_hover_text(
                             "Solve component flows without pressure or temperature inputs",
@@ -524,11 +578,17 @@ impl App {
                         );
                     });
                 });
+                if !self.advanced && matches!(self.ribbon.tab, 4 | 5 | 7) {
+                    self.ribbon.tab = 1;
+                }
                 ui.add_space(3.);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().button_padding = vec2(8., 4.);
                     ui.spacing_mut().item_spacing.x = 3.;
                     for (i, t) in TABS.iter().enumerate() {
+                        if !self.advanced && matches!(i, 4 | 5 | 7) {
+                            continue;
+                        }
                         let selected = i == self.ribbon.tab;
                         let fill = if i == 0 {
                             BLUE

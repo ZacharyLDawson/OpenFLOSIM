@@ -1,4 +1,6 @@
 use eframe::egui::*;
+#[path = "symbols.rs"]
+mod symbols;
 use flowsim::*;
 pub const INK: Color32 = Color32::from_rgb(34, 55, 78);
 pub const BLUE: Color32 = Color32::from_rgb(16, 93, 164);
@@ -127,6 +129,14 @@ impl Drawing {
             Kind::Mixer => {
                 self.area(vec![at(-42., -36.), at(42., 0.), at(-42., 36.)], PALE, c);
                 self.text(at(-14., 0.), "M", 19., c);
+            }
+            Kind::Compressor => {
+                self.line(vec![at(-42., 0.), at(42., 0.)], c, 2.);
+                self.area(
+                    vec![at(-27., -27.), at(27., -14.), at(27., 14.), at(-27., 27.)],
+                    PALE,
+                    c,
+                );
             }
             Kind::Pump => {
                 self.line(vec![at(-42., 0.), at(42., 0.)], c, 2.);
@@ -273,20 +283,35 @@ pub fn route(p: &Project, j: usize, v: usize) -> Vec<Pos2> {
 }
 pub fn flow(s: &Stream, v: f64) -> String {
     let i = s.rate_index();
-    // Volume flows entered per hour report their mass balances per hour too.
-    let hourly_volume = i >= MASS.len()
-        && VOLUME
-            .get(i - MASS.len())
-            .is_some_and(|(u, _)| u.ends_with("/h") || u.ends_with("/hr"));
-    if i == 1 || hourly_volume {
-        format!("{:.2} kg/h", v * 3600.)
-    } else {
-        if s.rate_index() < MASS.len() {
-            s.total_flow(Data::default(), None, v)
-        } else {
-            format!("{v:.3} kg/s")
-        }
+    // Show mass-balance steps on the same time basis as the chosen flow.
+    if i < MASS.len() {
+        return s.total_flow(Data::default(), None, v);
     }
+    let unit = VOLUME.iter().chain(MOLAR).nth(i - MASS.len());
+    let mass_index = match unit.and_then(|(u, _)| u.rsplit_once('/')) {
+        Some((_, "h" | "hr")) => 1,
+        Some((_, "min")) => 2,
+        Some((_, "day")) => 3,
+        _ => 0,
+    };
+    quantity(MASS, mass_index, v)
+}
+pub fn component_flow(s: &Stream, data: Data, mix: Mix, k: usize, mass: f64) -> String {
+    if s.rate_index() >= MASS.len() + VOLUME.len() && data.molar(mix) {
+        let mut pure = [0.; N];
+        pure[k] = 1.;
+        s.total_flow(data, Some(pure), mass * mix[k])
+    } else {
+        flow(s, mass * mix[k])
+    }
+}
+#[test]
+fn dry_air_workbook_uses_molar_rates_and_preserves_small_component_masses() {
+    let p = Project::air_example();
+    let s = &p.streams[0];
+    assert_eq!(component_flow(s, p.data, s.mix, 0, s.mass.unwrap()), "11.000 mol/h");
+    assert_eq!(component_flow(s, p.data, s.mix, 1, s.mass.unwrap()), "99.000 mol/h");
+    assert_eq!(flow(s, 0.00005), "0.1800 kg/h");
 }
 pub fn temperature(s: &Stream, v: f64) -> String {
     if s.kelvin {
@@ -445,8 +470,9 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
     }
     for u in &p.units {
         let a = Pos2::from(u.pos[v]);
-        d.symbol(
+        d.equipment_symbol(
             u.kind,
+            u.equipment.variant,
             a,
             v == 1,
             if u.kind == Kind::Feed { TEAL } else { INK },

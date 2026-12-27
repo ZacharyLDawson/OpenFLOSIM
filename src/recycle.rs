@@ -150,6 +150,9 @@ pub(super) fn iterate(p: &Project) -> Solution {
                         let m = sign as f64 * x.mass.unwrap();
                         b[0] += m;
                         b[1] += sign as f64 * x.heat().unwrap();
+                        if p.units[s.from].kind == Kind::Compressor {
+                            b[1] += x.shaft;
+                        }
                         for (c, w) in components.iter_mut().zip(x.mix.unwrap()) {
                             *c += m * w;
                         }

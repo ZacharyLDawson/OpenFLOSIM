@@ -84,7 +84,11 @@ impl Panel {
  });
             }
             2 => {
-                ui.label("Define a liquid or a bulk mixture. Use measured effective properties.");
+                if p.mass_only {
+                    ui.label("Mass balance only • enter a name. Add molar mass for mole fractions or molar flow.");
+                } else {
+                    ui.label("Enter a name and heat capacity. Add the properties for your feed type below.");
+                }
                 let d = &mut self.draft;
                 Grid::new("new_material")
                     .spacing(vec2(16., 9.))
@@ -98,11 +102,22 @@ impl Panel {
                             self.message.clear();
                         }
                         ui.end_row();
-                        for (name, val, unit) in [
-                            ("Density", &mut d.rho, "kg/m³"),
-                            ("Heat capacity", &mut d.cp, "kJ/(kg K)"),
-                            ("Dynamic viscosity", &mut d.mu, "mPa s"),
-                            ("Molar mass", &mut d.mw, "g/mol  •  optional"),
+                        let liquid = if p.mass_only {
+                            "  •  optional"
+                        } else {
+                            "  •  liquid feeds"
+                        };
+                        let molar = if p.mass_only {
+                            "  •  optional"
+                        } else {
+                            "  •  direct compressor feeds or mole units"
+                        };
+                        let thermal = if p.mass_only { "  •  optional" } else { "" };
+                        for (name, val, unit, hint) in [
+                            ("Molar mass", &mut d.mw, "g/mol", molar),
+                            ("Density", &mut d.rho, "kg/m³", liquid),
+                            ("Heat capacity", &mut d.cp, "kJ/(kg K)", thermal),
+                            ("Dynamic viscosity", &mut d.mu, "mPa s", liquid),
                         ] {
                             ui.label(name);
                             ui.add_sized(
@@ -112,11 +127,11 @@ impl Panel {
                                     .range(0.0..=1e6)
                                     .speed(0.01),
                             );
-                            ui.label(unit);
+                            ui.label(format!("{unit}{hint}"));
                             ui.end_row();
                         }
                     });
-                ui.weak("Use zero molar mass for bulk materials. Molar units require a defined molecular weight.");
+                ui.weak("Leave optional values at zero to enter them later under Project. Volume conversions require density.");
                 if ui
                     .add_enabled(
                         self.pending.is_none() && !d.name.trim().is_empty(),
@@ -173,8 +188,10 @@ impl Panel {
     fn concentration(&mut self, ui: &mut Ui, p: &mut Project, j: usize) {
         let s = &mut p.streams[j];
         if self.feed != Some(j) {
-            let rho = s.density(p.data, s.mix);
-            self.amounts = s.mix.map(|x| x * rho);
+            self.amounts = s
+                .available_density(p.data, s.mix)
+                .map(|rho| s.mix.map(|x| x * rho))
+                .unwrap_or([0.; N]);
             self.density = s.density;
             self.balance = p.names.iter().position(|n| n == "Water").unwrap_or(0);
             self.feed = Some(j);
@@ -210,7 +227,7 @@ impl Panel {
         ui.horizontal(|ui| {
             let mut on = self.density.is_some();
             if ui.checkbox(&mut on, "Measured mixture density").changed() {
-                self.density = on.then(|| s.density(p.data, s.mix));
+                self.density = on.then(|| s.available_density(p.data, s.mix).unwrap_or_default());
                 self.message.clear();
             }
             if let Some(rho) = &mut self.density {
@@ -220,7 +237,7 @@ impl Panel {
                         DragValue::new(&mut v)
                             .suffix(format!(" {unit}"))
                             .speed(0.1 * f)
-                            .range(1e-3 * f..=1e6 * f)
+                            .range(0.0..=1e6 * f)
                             .max_decimals(9),
                     )
                     .changed()
@@ -230,6 +247,15 @@ impl Panel {
                 }
             }
         });
+        if s.available_density(p.data, s.mix).is_none() {
+            let Some(rho) = self.density.filter(|rho| *rho > 0.) else {
+                ui.weak("Enter the measured mixture density or supply missing component densities under Project.");
+                return;
+            };
+            if self.amounts.iter().all(|x| *x == 0.) {
+                self.amounts = s.mix.map(|x| x * rho);
+            }
+        }
         let preview = p
             .data
             .from_concentrations_at(self.amounts, self.balance, self.density);
@@ -294,7 +320,15 @@ impl Panel {
         } else {
             ui.colored_label(
                 RED,
-                "Component volumes exceed the final volume. Reduce the concentrations.",
+                if self.density == Some(0.) {
+                    "Enter a positive measured density."
+                } else if self.density.is_none()
+                    && (!p.data.has_density(self.amounts) || p.data.rho[self.balance] == 0.)
+                {
+                    "Enter missing component densities under Project or use a measured mixture density."
+                } else {
+                    "Component amounts exceed the available mass or volume."
+                },
             );
         }
     }
