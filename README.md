@@ -2,15 +2,9 @@
 
 OpenFLOSIM is an open-source Windows desktop simulator for chemical engineering students. Draw a process, specify known values and inspect the mass, component and energy balances behind the answer.
 
-## Open a worked answer sheet
-
-Use **Open project** to load [Barium sulphate.ofsim](examples/Barium%20sulphate.ofsim). The PFD contains editable notes showing the given data, stream totals and mass fractions. This file has no solver connections. Run does not update the answers.
-
 ## Try a solved flowsheet
 
-Choose **Worksheet / Drum filter** on the start screen for a fixed, solved mass balance with a diagram and calculation table. The filtrate flow is 2,390.4 kg/h.
-
-Each interactive example opens with the solver running. Change an input to recalculate, or use **Stop** to pause updates and **Run** to resume.
+Each example opens with the solver running. Change an input to recalculate, or use **Stop** to pause updates and **Run** to resume.
 
 | Example | What to try |
 | --- | --- |
