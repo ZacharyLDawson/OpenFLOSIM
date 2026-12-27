@@ -2,6 +2,10 @@
 
 OpenFLOSIM is an open-source Windows desktop simulator for chemical engineering students. Draw a process, specify known values and inspect the mass, component and energy balances behind the answer.
 
+## Download for Windows
+
+Get [OpenFLOSIM.exe from the latest release](https://github.com/ZacharyLDawson/OpenFLOSIM/releases/latest) under **Assets**, then run the executable.
+
 ## Try a solved flowsheet
 
 Each example opens with the solver running. Change an input to recalculate, or use **Stop** to pause updates and **Run** to resume.

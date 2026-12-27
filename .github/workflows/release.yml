@@ -1,0 +1,34 @@
+name: Windows release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify package version
+        shell: pwsh
+        run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object name -eq 'OpenFLOSIM').version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "The release tag must match the Cargo package version."
+          }
+      - name: Test and build
+        run: |
+          cargo fmt --all -- --check
+          cargo test --release --locked
+          cargo build --release --locked
+      - name: Publish Windows executable
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME target/release/OpenFLOSIM.exe --verify-tag --generate-notes --latest
