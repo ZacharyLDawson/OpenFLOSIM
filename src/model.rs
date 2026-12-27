@@ -1,3 +1,4 @@
+mod hydraulics;
 use serde::{Deserialize, Serialize};
 
 pub const FLUIDS: [&str; 3] = ["Water", "Benzene", "Toluene"];
@@ -25,16 +26,43 @@ pub enum Kind {
     Feed,
     Mixer,
     Tank,
-    Heater,
+    #[serde(alias = "Heater")]
+    HeatExchanger,
+    Pump,
+    Valve,
+    Separator,
+    Column,
+    Splitter,
+    Filter,
     Outlet,
 }
 impl Kind {
+    pub fn products(self) -> usize {
+        match self {
+            Self::Outlet => 0,
+            Self::Separator | Self::Column | Self::Splitter => 2,
+            _ => 1,
+        }
+    }
+    pub fn label(self) -> String {
+        match self {
+            Self::HeatExchanger => "Heat exchanger".into(),
+            Self::Column => "Distillation column".into(),
+            _ => format!("{self:?}"),
+        }
+    }
     pub fn prefix(self) -> &'static str {
         match self {
             Self::Feed => "F",
             Self::Mixer => "M",
             Self::Tank => "T",
-            Self::Heater => "H",
+            Self::HeatExchanger => "E",
+            Self::Pump => "PU",
+            Self::Valve => "V",
+            Self::Column => "D",
+            Self::Separator => "SEP",
+            Self::Splitter => "SP",
+            Self::Filter => "FL",
             Self::Outlet => "P",
         }
     }
@@ -50,6 +78,8 @@ pub type Point = [f32; 2];
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Unit {
     #[serde(default)]
+    pub spec: Spec,
+    #[serde(default)]
     pub block: String,
     pub kind: Kind,
     pub tag: String,
@@ -58,6 +88,8 @@ pub struct Unit {
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Pipe {
+    #[serde(default)]
+    pub units: [usize; 4],
     pub length: f64,
     pub diameter: f64,
     pub roughness: f64,
@@ -66,6 +98,7 @@ pub struct Pipe {
 impl Default for Pipe {
     fn default() -> Self {
         Self {
+            units: [0, 1, 1, 0],
             length: 10.,
             diameter: 50.,
             roughness: 0.045,
@@ -75,6 +108,10 @@ impl Default for Pipe {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Stream {
+    #[serde(default)]
+    pub kelvin: bool,
+    #[serde(default)]
+    pub lower: bool,
     #[serde(default)]
     pub valve: String,
     #[serde(default)]
@@ -95,8 +132,66 @@ pub struct Stream {
     pub fahrenheit: bool,
     pub mole: bool,
 }
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Spec {
+    pub pressure: f64,
+    pub efficiency: f64,
+    pub recovery: Mix,
+    pub volatility: f64,
+    pub stages: u32,
+    pub target: Option<f64>,
+}
+impl Default for Spec {
+    fn default() -> Self {
+        Self {
+            pressure: 150.,
+            efficiency: 0.75,
+            recovery: [0.5, 0.90, 0.1],
+            volatility: 2.4,
+            stages: 6,
+            target: None,
+        }
+    }
+}
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Data {
+    pub cp: Mix,
+    pub rho: Mix,
+    pub mu: Mix,
+}
+impl Default for Data {
+    fn default() -> Self {
+        Self {
+            cp: CP,
+            rho: [997., 874., 862.],
+            mu: [0.89, 0.60, 0.56],
+        }
+    }
+}
+impl Data {
+    pub fn density(self, w: Mix) -> f64 {
+        1. / (0..3).map(|k| w[k] / self.rho[k]).sum::<f64>()
+    }
+    pub fn viscosity(self, w: Mix) -> f64 {
+        (0..3).map(|k| w[k] * self.mu[k]).sum::<f64>() / 1000.
+    }
+    pub fn cp(self, w: Mix) -> f64 {
+        (0..3).map(|k| w[k] * self.cp[k]).sum()
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Note {
+    pub view: usize,
+    pub pos: Point,
+    pub text: String,
+    pub leader: bool,
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub data: Data,
+    #[serde(default)]
+    pub notes: Vec<Note>,
     pub units: Vec<Unit>,
     pub streams: Vec<Stream>,
     pub defaults: Pipe,
@@ -112,6 +207,15 @@ impl Project {
             number += 1;
         };
         self.units.push(Unit {
+            spec: Spec {
+                pressure: match kind {
+                    Kind::Valve => 10.,
+                    Kind::Filter => 5.,
+                    Kind::Pump => 100.,
+                    _ => 150.,
+                },
+                ..Spec::default()
+            },
             block: String::new(),
             kind,
             tag,
@@ -125,7 +229,11 @@ impl Project {
         while self.streams.iter().any(|s| s.tag == format!("S-{n:02}")) {
             n += 1;
         }
+        let lower = self.units[from].kind.products() == 2
+            && self.streams.iter().any(|s| s.from == from && !s.lower);
         self.streams.push(Stream {
+            kelvin: false,
+            lower,
             valve: String::new(),
             instrument: String::new(),
             signal: false,
@@ -144,6 +252,45 @@ impl Project {
             mole: false,
         });
         self.streams.len() - 1
+    }
+    pub fn pump_example() -> Self {
+        let mut p = Self::default();
+        for (k, x) in [
+            (Kind::Feed, 80.),
+            (Kind::Pump, 340.),
+            (Kind::Valve, 610.),
+            (Kind::Outlet, 890.),
+        ] {
+            p.add(k, [x, 220.]);
+        }
+        for j in 0..3 {
+            p.connect(j, Some(j + 1), [0.; 2]);
+        }
+        p.units[3].spec.target = Some(185.);
+        p.streams[0].temp = Some(25.);
+        p.streams[1].pipe.rise = 4.;
+        p.streams[2].pin = true;
+        p
+    }
+    pub fn column_example() -> Self {
+        let mut p = Self::default();
+        for (k, point) in [
+            (Kind::Feed, [80., 240.]),
+            (Kind::Column, [400., 240.]),
+            (Kind::Outlet, [810., 95.]),
+            (Kind::Outlet, [810., 380.]),
+        ] {
+            p.add(k, point);
+        }
+        p.connect(0, Some(1), [0.; 2]);
+        p.connect(1, Some(2), [0.; 2]);
+        p.connect(1, Some(3), [0.; 2]);
+        p.streams[0].mix = [0., 0.4, 0.6];
+        p.streams[0].mass = Some(1.);
+        p.streams[0].temp = Some(25.);
+        p.units[2].tag = "Distillate".into();
+        p.units[3].tag = "Bottoms".into();
+        p
     }
     pub fn example() -> Self {
         let mut p = Self::default();
@@ -167,12 +314,30 @@ impl Project {
             .filter_map(|(j, s)| (s.to == Some(i)).then_some(j))
             .collect()
     }
+    pub fn outputs(&self, i: usize) -> Vec<usize> {
+        let mut ids: Vec<_> = self
+            .streams
+            .iter()
+            .enumerate()
+            .filter_map(|(j, s)| (s.from == i).then_some(j))
+            .collect();
+        ids.sort_by_key(|j| self.streams[*j].lower);
+        ids
+    }
     pub fn output(&self, i: usize) -> Option<usize> {
         self.streams.iter().position(|s| s.from == i)
     }
     pub fn valid(&self) -> bool {
         let ok = |p: &Point| p.iter().all(|v| v.abs() < 1e6);
-        self.units.iter().all(|u| u.pos.iter().all(ok))
+        self.notes.iter().all(|n| n.view < 3 && ok(&n.pos))
+            && self
+                .data
+                .cp
+                .iter()
+                .chain(&self.data.rho)
+                .chain(&self.data.mu)
+                .all(|x| *x > 0. && *x <= 1e6)
+            && self.units.iter().all(|u| u.pos.iter().all(ok))
             && self.streams.iter().all(|s| {
                 s.from < self.units.len()
                     && s.to.is_none_or(|i| i < self.units.len())
@@ -188,13 +353,18 @@ pub enum Item {
 }
 #[derive(Default, Clone, Copy, Debug)]
 pub struct State {
+    pub cp: f64,
+    pub pressure: Option<f64>,
+    pub loss: f64,
+    pub velocity: f64,
+    pub shaft: f64,
     pub mass: Option<f64>,
     pub temp: Option<f64>,
     pub mix: Option<Mix>,
 }
 impl State {
     pub fn heat(self) -> Option<f64> {
-        Some(self.mass? * capacity(self.mix?) * self.temp?)
+        Some(self.mass? * self.cp * self.temp?)
     }
 }
 #[derive(Clone, Debug)]
@@ -244,6 +414,7 @@ pub fn solve(p: &Project) -> Solution {
             mass: s.mass,
             temp: s.temp,
             mix: feed.then_some(s.mix),
+            ..State::default()
         });
         if s.to.is_none() {
             r.issue(vec![Stream(j)], "Drag the open end to an inlet.", false);
@@ -260,11 +431,12 @@ pub fn solve(p: &Project) -> Solution {
         }
     }
     let mut equations = vec![];
+    let mut splits = vec![];
     for (i, u) in p.units.iter().enumerate() {
         let ins = p.inputs(i);
         let out = p.output(i);
         let nout = p.streams.iter().filter(|s| s.from == i).count();
-        if nout != usize::from(u.kind != Kind::Outlet) {
+        if nout != u.kind.products() {
             r.issue(vec![Unit(i)], "Check the outlet connection.", false);
         }
         let ok = match u.kind {
@@ -284,16 +456,34 @@ pub fn solve(p: &Project) -> Solution {
                 false,
             );
         }
+        if u.kind.products() == 2 {
+            if nout == 2 && ok {
+                let ids = p.outputs(i);
+                if p.streams[ids[0]].lower == p.streams[ids[1]].lower {
+                    r.issue(vec![Unit(i)], "Connect both product ports.", false);
+                }
+                splits.push((i, ins[0], ids[0], ids[1]));
+            }
+            continue;
+        }
         if let Some(o) = out.filter(|_| u.kind != Kind::Feed) {
-            let duty = if u.kind == Kind::Heater { u.duty } else { 0. };
+            let duty = if u.kind == Kind::HeatExchanger {
+                u.duty
+            } else {
+                0.
+            };
             equations.push((i, ins, o, duty));
         }
     }
     if r.failed() {
         return r;
     }
-    // Propagate one missing flow per balance, in either direction.
-    for _ in 0..=equations.len() {
+    hydraulics::specify_flows(p, &mut r);
+    if r.failed() {
+        return r;
+    }
+    // Alternate inverse flow propagation and forward component balances.
+    for _ in 0..=p.streams.len() {
         let mut progress = false;
         for (_, ins, o, _) in &equations {
             let mut delta = 0.;
@@ -310,6 +500,94 @@ pub fn solve(p: &Project) -> Solution {
                 r.states[j].mass = Some(-delta / sign);
                 progress = true;
             }
+            if r.states[*o].mix.is_none()
+                && ins
+                    .iter()
+                    .all(|j| r.states[*j].mix.is_some() && r.states[*j].mass.is_some())
+            {
+                let total = ins.iter().map(|j| r.states[*j].mass.unwrap()).sum::<f64>();
+                if total > 0. {
+                    r.states[*o].mix = Some(std::array::from_fn(|k| {
+                        ins.iter()
+                            .map(|j| {
+                                let x = r.states[*j];
+                                x.mass.unwrap() * x.mix.unwrap()[k]
+                            })
+                            .sum::<f64>()
+                            / total
+                    }));
+                    progress = true;
+                }
+            }
+        }
+        for &(i, input, top, bottom) in &splits {
+            if r.states[top].mix.is_some() {
+                continue;
+            }
+            let Some(w) = r.states[input].mix else {
+                continue;
+            };
+            let u = &p.units[i];
+            let mut recovery = u.spec.recovery;
+            if u.kind == Kind::Splitter {
+                recovery = [recovery[0]; 3];
+            }
+            if u.kind == Kind::Column {
+                if w[0] > 0.
+                    || w[1] <= 0.
+                    || w[2] <= 0.
+                    || u.spec.volatility <= 1.
+                    || !(1..=100).contains(&u.spec.stages)
+                {
+                    r.issue(
+                        vec![Unit(i)],
+                        "Use a binary benzene / toluene feed and positive separation factor.",
+                        false,
+                    );
+                    return r;
+                }
+                // Fenske separation factor at total reflux, expressed as recovery odds.
+                let factor = u.spec.volatility.powi(u.spec.stages as i32);
+                recovery[2] = recovery[1] / (recovery[1] + factor * (1. - recovery[1]));
+            }
+            let fraction = (0..3).map(|k| recovery[k] * w[k]).sum::<f64>();
+            if !(0. < fraction && fraction < 1.)
+                || recovery.iter().any(|x| !(0.0..=1.0).contains(x))
+            {
+                r.issue(
+                    vec![Unit(i)],
+                    "Both product streams need positive flow. Adjust recoveries.",
+                    false,
+                );
+                return r;
+            }
+            let Some(m) = r.states[input]
+                .mass
+                .or_else(|| r.states[top].mass.map(|x| x / fraction))
+                .or_else(|| r.states[bottom].mass.map(|x| x / (1. - fraction)))
+            else {
+                continue;
+            };
+            r.states[input].mass = Some(m);
+            for (j, f) in [(top, fraction), (bottom, 1. - fraction)] {
+                if r.states[j].mass.is_some_and(|x| !close(x, m * f)) {
+                    r.issue(
+                        vec![Unit(i), Stream(j)],
+                        "Product flow conflicts with recovery. Clear the specified flow.",
+                        false,
+                    );
+                    return r;
+                }
+                r.states[j].mass = Some(m * f);
+                r.states[j].mix = Some(std::array::from_fn(|k| {
+                    w[k] * if j == top {
+                        recovery[k]
+                    } else {
+                        1. - recovery[k]
+                    } / f
+                }));
+            }
+            progress = true;
         }
         if !progress {
             break;
@@ -347,28 +625,6 @@ pub fn solve(p: &Project) -> Solution {
     if r.failed() {
         return r;
     }
-    for _ in 0..=equations.len() {
-        let mut progress = false;
-        for (_, ins, o, _) in &equations {
-            if r.states[*o].mix.is_some() || ins.iter().any(|j| r.states[*j].mix.is_none()) {
-                continue;
-            }
-            let w = std::array::from_fn(|k| {
-                ins.iter()
-                    .map(|j| {
-                        let x = r.states[*j];
-                        x.mass.unwrap() * x.mix.unwrap()[k]
-                    })
-                    .sum::<f64>()
-                    / r.states[*o].mass.unwrap()
-            });
-            r.states[*o].mix = Some(w);
-            progress = true;
-        }
-        if !progress {
-            break;
-        }
-    }
     if let Some(j) = r.states.iter().position(|x| x.mix.is_none()) {
         r.issue(
             vec![Stream(j)],
@@ -377,16 +633,41 @@ pub fn solve(p: &Project) -> Solution {
         );
         return r;
     }
-    for _ in 0..=equations.len() {
+    for x in &mut r.states {
+        x.cp = p.data.cp(x.mix.unwrap());
+    }
+    hydraulics::calculate(p, &mut r);
+    if r.failed() {
+        return r;
+    }
+    for _ in 0..=p.streams.len() {
         let mut progress = false;
+        for &(i, input, top, bottom) in &splits {
+            let ports = [input, top, bottom];
+            if let Some(t) = ports.iter().find_map(|j| r.states[*j].temp) {
+                for j in ports {
+                    if r.states[j].temp.is_some_and(|v| !close(v, t)) {
+                        r.issue(
+                            vec![Unit(i), Stream(j)],
+                            "Isothermal split requires equal feed and product temperatures.",
+                            false,
+                        );
+                        return r;
+                    }
+                    if r.states[j].temp.is_none() {
+                        progress = true;
+                        r.states[j].temp = Some(t);
+                    }
+                }
+            }
+        }
         for (i, ins, o, q) in &equations {
             let mut residual = *q;
             let mut missing = vec![];
             let mut scale = q.abs();
             for j in ins.iter().chain([o]) {
                 let x = r.states[*j];
-                let factor =
-                    x.mass.unwrap() * capacity(x.mix.unwrap()) * if j == o { -1. } else { 1. };
+                let factor = x.mass.unwrap() * x.cp * if j == o { -1. } else { 1. };
                 if let Some(t) = x.temp {
                     residual += factor * t;
                     scale += (factor * t).abs()
@@ -439,7 +720,7 @@ pub fn solve(p: &Project) -> Solution {
         if !range.contains(&t) {
             r.issue(
                 vec![Stream(j)],
-                "Outside liquid model at 1 atm. Use 1–95 °C for water or 10–70 °C for organics.",
+                "Outside classroom liquid model. Use 1–95 °C for water or 10–70 °C for organics.",
                 false,
             );
         }
@@ -465,7 +746,7 @@ mod tests {
     #[test]
     fn tank_and_heater_chain() {
         let mut p = Project::default();
-        for kind in [Kind::Feed, Kind::Tank, Kind::Heater, Kind::Outlet] {
+        for kind in [Kind::Feed, Kind::Tank, Kind::HeatExchanger, Kind::Outlet] {
             p.add(kind, [0.; 2]);
         }
         for i in 0..3 {
@@ -483,6 +764,20 @@ mod tests {
         assert!(!partial.failed() && partial.balance.is_none());
         p.streams[0].mix = [0.5, 0.5, 0.];
         assert!(solve(&p).failed());
+    }
+    #[test]
+    fn examples_and_legacy_data() {
+        for project in [Project::pump_example(), Project::column_example()] {
+            let result = solve(&project);
+            assert!(result.balance.is_some(), "{result:?}");
+        }
+        let mut value = serde_json::to_value(Project::example()).unwrap();
+        value.as_object_mut().unwrap().remove("data");
+        for u in value["units"].as_array_mut().unwrap() {
+            u.as_object_mut().unwrap().remove("spec");
+        }
+        let old: Project = serde_json::from_value(value).unwrap();
+        assert!(close(solve(&old).states[2].temp.unwrap(), 40.));
     }
     #[test]
     fn mixer_and_inverse() {

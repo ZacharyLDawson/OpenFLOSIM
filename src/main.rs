@@ -85,6 +85,7 @@ struct App {
     place: Option<Kind>,
     drag: Option<Drag>,
     view: usize,
+    fluids: bool,
     grid: bool,
     scale: bool,
     snap_grid: bool,
@@ -111,7 +112,7 @@ struct App {
 #[derive(Clone, Copy)]
 enum Drag {
     Move(usize, Vec2),
-    Connect(usize),
+    Connect(usize, bool),
     Loose(usize),
     Bend(usize),
     Pan,
@@ -151,7 +152,7 @@ fn remember(path: &Path) {
     let mut files = recent();
     files.retain(|p| p != path);
     files.insert(0, path.into());
-    files.truncate(7);
+    files.truncate(5);
     if let Ok(data) = serde_json::to_vec(&files) {
         let _ = write_file(&recent_path(), &data);
     }
@@ -244,7 +245,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(251.);
-                        for (i, t) in ["New flowsheet", "Open project…", "Try a worked example"].iter().enumerate() {
+                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation"].iter().enumerate() {
                             if ui
                                 .add_sized(
                                     [251., 39.],
@@ -260,8 +261,8 @@ impl App {
                                         }
                                     }
                                     _ => {
-                                        self.start(Project::example(), None);
-                                        self.selected = Some(Item::Unit(2));
+                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),_=>Project::example()}, None);
+                                        self.selected = Some(Item::Unit(if i==2{2}else{1}));
                                         self.run(true);
                                     }
                                 }
@@ -287,7 +288,7 @@ impl App {
                     ui.add_space(25.);
                     ui.vertical(|ui| {
                         ui.label(RichText::new("Worked example    /    Water mixer").size(18.).strong());
-                        ui.label("Two water feeds enter an insulated mixer. Find the outlet flow and temperature.");
+                        ui.label("Two water feeds at 20 °C and 80 °C mix to give 3 kg/s at 40 °C.");
                         ui.add_space(8.);
                         let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 310.), Sense::click());
                         let p = Project::example();
@@ -440,7 +441,12 @@ impl App {
                     }
                 }
                 ui.separator();
-                ui.checkbox(&mut self.grid,"Grid");ui.checkbox(&mut self.snap_grid,"Snap grid");ui.checkbox(&mut self.scale,"Scale");
+                if ui.button("Fluid data").clicked() {
+                    self.fluids = true;
+                }
+                ui.checkbox(&mut self.grid, "Grid");
+                ui.checkbox(&mut self.snap_grid, "Snap grid");
+                ui.checkbox(&mut self.scale, "Scale");
                 ui.toggle_value(&mut self.hide_values, "Hide values");
                 if ui.button("Fit").clicked() {
                     self.fit = true;
@@ -451,39 +457,46 @@ impl App {
         });
     }
     fn left(&mut self, ctx: &Context) {
-        SidePanel::left("tree").exact_width(178.).show(ctx, |ui| {
+        SidePanel::left("tree").exact_width(195.).show(ctx, |ui| {
             heading(ui, "Equipment");
-            for k in [
-                Kind::Feed,
-                Kind::Mixer,
-                Kind::Tank,
-                Kind::Heater,
-                Kind::Outlet,
-            ] {
-                let (r, resp) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::click());
-                if resp.hovered() || self.place == Some(k) {
-                    ui.painter()
-                        .rect_filled(r, 2., Color32::from_rgb(213, 232, 248));
-                }
-                let mut icon = Drawing::default();
-                icon.symbol(k, Pos2::ZERO, false, INK);
-                icon.paint(ui.painter(), r.left_center() + vec2(24., 0.), 0.38);
-                ui.painter().text(
-                    r.left_center() + vec2(52., 0.),
-                    Align2::LEFT_CENTER,
-                    if k == Kind::Heater {
-                        "Heater / cooler".into()
-                    } else {
-                        format!("{k:?}")
-                    },
-                    FontId::proportional(14.),
-                    INK,
-                );
-                if resp.clicked() {
-                    self.place = if self.place == Some(k) { None } else { Some(k) };
-                }
-            }
+            ScrollArea::vertical()
+                .id_salt("palette")
+                .max_height((ui.available_height() * 0.51).max(110.))
+                .show(ui, |ui| {
+                    for k in [
+                        Kind::Feed,
+                        Kind::Mixer,
+                        Kind::Tank,
+                        Kind::HeatExchanger,
+                        Kind::Pump,
+                        Kind::Valve,
+                        Kind::Filter,
+                        Kind::Splitter,
+                        Kind::Separator,
+                        Kind::Column,
+                        Kind::Outlet,
+                    ] {
+                        let (r, resp) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::click());
+                        if resp.hovered() || self.place == Some(k) {
+                            ui.painter()
+                                .rect_filled(r, 2., Color32::from_rgb(213, 232, 248));
+                        }
+                        let mut icon = Drawing::default();
+                        icon.symbol(k, Pos2::ZERO, false, INK);
+                        icon.paint(ui.painter(), r.left_center() + vec2(24., 0.), 0.38);
+                        ui.painter().text(
+                            r.left_center() + vec2(52., 0.),
+                            Align2::LEFT_CENTER,
+                            k.label(),
+                            FontId::proportional(14.),
+                            INK,
+                        );
+                        if resp.clicked() {
+                            self.place = if self.place == Some(k) { None } else { Some(k) };
+                        }
+                    }
+                });
             ui.separator();
             if ui.button("Pipe defaults…").clicked() {
                 self.selected = None;
@@ -574,7 +587,7 @@ impl App {
                         let temp=x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"unknown temperature".into());
                         let heat=x.heat().map(|q|format!("{q:.2} kW")).unwrap_or_default();
                         let caption=if product{"Product"}else{"Stream"};
-                        ui.colored_label(BLUE,format!("{caption}    {}       {mass}       {temp}       Enthalpy flow   {heat}",s.tag));
+                        let pressure=x.pressure.map(|p|format!("{p:.2} kPa abs")).unwrap_or_default();ui.colored_label(BLUE,format!("{caption}    {}       {mass}       {temp}       {pressure}      Enthalpy flow   {heat}",s.tag));
                     }
                 }
                 if let Some([m, q, w]) = self.r.balance {
@@ -772,11 +785,20 @@ impl App {
                             inlet = Some(i);
                         }
                     }
-                    if u.kind != Kind::Outlet && self.p.output(i).is_none() {
-                        let b = screen(port(&self.p, i, v, true));
+                    for index in 0..u.kind.products() {
+                        let lower = index == 1;
+                        if self
+                            .p
+                            .streams
+                            .iter()
+                            .any(|s| s.from == i && s.lower == lower)
+                        {
+                            continue;
+                        }
+                        let b = screen(product_port(&self.p, i, v, lower));
                         painter.circle_filled(b, 5., BLUE);
                         if b.distance(cursor) < 13. {
-                            drag = Drag::Connect(i);
+                            drag = Drag::Connect(i, lower);
                             hit = Some(item);
                         }
                     }
@@ -822,13 +844,15 @@ impl App {
                             level(&mut self.p, i, v, tolerance);
                         }
                         Some(Drag::Bend(j)) => self.p.streams[j].bend[v] = Some(snap(p).x),
-                        Some(Drag::Loose(_) | Drag::Connect(_)) => {
-                            let (i, loose) = match self.drag.unwrap() {
-                                Drag::Loose(j) => (self.p.streams[j].from, Some(j)),
-                                Drag::Connect(i) => (i, None),
+                        Some(Drag::Loose(_) | Drag::Connect(..)) => {
+                            let (i, loose, lower) = match self.drag.unwrap() {
+                                Drag::Loose(j) => {
+                                    (self.p.streams[j].from, Some(j), self.p.streams[j].lower)
+                                }
+                                Drag::Connect(i, lower) => (i, None, lower),
                                 _ => unreachable!(),
                             };
-                            let a = screen(port(&self.p, i, v, true));
+                            let a = screen(product_port(&self.p, i, v, lower));
                             painter.add(Shape::line(
                                 vec![a, pos2(cursor.x, a.y), cursor],
                                 Stroke::new(2_f32, BLUE),
@@ -843,6 +867,7 @@ impl App {
                                 } else {
                                     self.p.connect(i, to, end.into())
                                 };
+                                self.p.streams[j].lower = lower;
                                 if let Some(dest) = to {
                                     level(&mut self.p, dest, v, tolerance);
                                 } else if (self.p.streams[j].end[v][1] - world(a).y).abs()
@@ -942,6 +967,7 @@ impl eframe::App for App {
         self.left(ctx);
         self.inspector(ctx);
         self.canvas(ctx);
+        self.fluid_data(ctx);
         if serde_json::to_vec(&self.p).unwrap() != before {
             if !self.editing {
                 self.undo.push(before);

@@ -2,24 +2,99 @@ use super::*;
 
 fn pipe(ui: &mut Ui, p: &mut Pipe) {
     heading(ui, "Pipe geometry");
-    for (name, v, unit, min) in [
-        ("Length", &mut p.length, "m", 0.),
-        ("Inside diameter", &mut p.diameter, "mm", 0.01),
-        ("Roughness", &mut p.roughness, "mm", 0.),
-        ("Elevation change", &mut p.rise, "m", -1e6),
-    ] {
+    let units = ["m", "mm", "cm", "ft", "in"];
+    let metres = [1., 0.001, 0.01, 0.3048, 0.0254];
+    for (i, (label, x, base, min)) in [
+        ("Length", &mut p.length, 1., 0.),
+        ("Bore", &mut p.diameter, 0.001, 0.01),
+        ("Roughness", &mut p.roughness, 0.001, 0.),
+        ("Elevation Δ", &mut p.rise, 1., -1e6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         ui.horizontal(|ui| {
-            ui.add_sized([121., 22.], Label::new(name));
-            ui.add(
-                DragValue::new(v)
-                    .speed(0.05)
-                    .range(min..=1e6)
-                    .max_decimals(5),
-            );
-            ui.label(unit);
+            ui.add_sized([80., 22.], Label::new(label));
+            let choice = &mut p.units[i];
+            let index = (*choice).min(4);
+            let factor = base / metres[index];
+            let mut displayed = *x * factor;
+            if ui
+                .add_sized(
+                    [80., 22.],
+                    DragValue::new(&mut displayed)
+                        .speed(0.002)
+                        .range(min * factor..=1e6 * factor)
+                        .max_decimals(8),
+                )
+                .changed()
+            {
+                *x = displayed / factor;
+            }
+            ComboBox::from_id_salt(label)
+                .width(48.)
+                .selected_text(units[index])
+                .show_ui(ui, |ui| {
+                    for (k, unit) in units.iter().enumerate() {
+                        ui.selectable_value(choice, k, *unit);
+                    }
+                });
         });
     }
-    ui.weak("Drawing data only. Pressure loss is excluded from this balance.");
+    ui.weak(
+        "Positive elevation is uphill. Physical dimensions are independent of canvas position.",
+    );
+}
+fn equipment(ui: &mut Ui, u: &mut Unit) {
+    let spec = &mut u.spec;
+    let kind = u.kind;
+    match kind {
+        Kind::Feed | Kind::Pump | Kind::Valve | Kind::Filter => {
+            ui.label(match kind {
+                Kind::Feed => "Supply pressure (absolute)",
+                Kind::Pump => "Pump pressure rise",
+                _ => "Pressure drop",
+            });
+            ui.add(
+                DragValue::new(&mut spec.pressure)
+                    .speed(0.5)
+                    .suffix(" kPa")
+                    .range(0.0..=1e6),
+            );
+            if kind == Kind::Pump {
+                ui.add(Slider::new(&mut spec.efficiency, 0.01..=1.).text("Efficiency"));
+            }
+        }
+        Kind::Outlet => {
+            let mut fixed = spec.target.is_some();
+            if ui.checkbox(&mut fixed, "Set back pressure").changed() {
+                spec.target = fixed.then_some(101.325);
+            }
+            if let Some(value) = &mut spec.target {
+                ui.add(DragValue::new(value).suffix(" kPa abs").range(0.001..=1e6));
+                ui.weak(
+                    "Leave flows unspecified on a single feed-to-outlet path to solve for flow.",
+                );
+            }
+        }
+        Kind::Column => {
+            ui.label("Binary shortcut • total reflux selectivity");
+            ui.add(Slider::new(&mut spec.stages, 1..=40).text("Ideal stages"));
+            ui.add(Slider::new(&mut spec.volatility, 1.01..=6.).text("Relative volatility"));
+            ui.add(Slider::new(&mut spec.recovery[1], 0.01..=0.99).text("Benzene recovery"));
+            ui.weak("Benzene + toluene only. Products returned to feed temperature. Reboiler and condenser loads excluded.");
+        }
+        Kind::Splitter => {
+            ui.add(Slider::new(&mut spec.recovery[0], 0.01..=0.99).text("Top split"));
+        }
+        Kind::Separator => {
+            ui.label("Fraction to upper outlet");
+            for (i, x) in spec.recovery.iter_mut().enumerate() {
+                ui.add(Slider::new(x, 0.0..=1.).text(FLUIDS[i]));
+            }
+        }
+        _ => {}
+    }
 }
 fn field(
     ui: &mut Ui,
@@ -27,10 +102,12 @@ fn field(
     input: &mut Option<f64>,
     result: Option<f64>,
     alt: &mut bool,
+    kelvin: Option<&mut bool>,
     units: [&str; 2],
     scale: f64,
     offset: f64,
 ) {
+    let mut kelvin = kelvin;
     ui.push_id(name, |ui| {
         let mut fixed = input.is_some();
         ui.horizontal(|ui| {
@@ -40,7 +117,14 @@ fn field(
             }
         });
         ui.horizontal(|ui| {
-            let (a, b) = if *alt { (scale, offset) } else { (1., 0.) };
+            let use_k = kelvin.as_deref().copied().unwrap_or(false);
+            let (a, b) = if use_k {
+                (1., 273.15)
+            } else if *alt {
+                (scale, offset)
+            } else {
+                (1., 0.)
+            };
             if let Some(x) = input {
                 let mut value = *x * a + b;
                 if ui
@@ -62,10 +146,24 @@ fn field(
             }
             ComboBox::from_id_salt("units")
                 .width(74.)
-                .selected_text(units[*alt as usize])
+                .selected_text(if use_k { "K" } else { units[*alt as usize] })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(alt, false, units[0]);
-                    ui.selectable_value(alt, true, units[1]);
+                    for (i, t) in units.iter().enumerate() {
+                        if ui
+                            .selectable_label(!use_k && *alt == (i == 1), *t)
+                            .clicked()
+                        {
+                            *alt = i == 1;
+                            if let Some(k) = kelvin.as_deref_mut() {
+                                *k = false;
+                            }
+                        }
+                    }
+                    if let Some(k) = kelvin.as_deref_mut() {
+                        if ui.selectable_label(use_k, "K").clicked() {
+                            *k = true;
+                        }
+                    }
                 });
         });
         if !fixed && result.is_some() {
@@ -139,13 +237,47 @@ fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &m
     if feed {
         ui.weak("Editing a percentage redistributes the remainder. Use Pure to switch fluids.");
     }
-    ui.collapsing("Fluid data and assumptions", |ui| {
-        ui.label("NIST Chemistry WebBook • 298.15 K");
-        for k in 0..3 {
-            ui.label(format!("{}   {:.4} g/mol   Cp {:.4} kJ/(kg K)", FLUIDS[k], MW[k], CP[k]));
+    ui.weak("Edit Cp, density and viscosity in Customize → Fluid data.");
+}
+impl App {
+    pub fn fluid_data(&mut self, ctx: &Context) {
+        if !self.fluids {
+            return;
         }
-        ui.label("Ideal liquid, fixed 1 atm. Constant heat capacities, no phase change or heat of mixing. Water 1–95 °C, organics 10–70 °C.");
-    });
+        let data = &mut self.p.data;
+        Window::new("Fluid data • project assumptions")
+            .open(&mut self.fluids)
+            .show(ctx, |ui| {
+                ui.label("Constant liquid properties • defaults near 25 °C");
+                Grid::new("data").striped(true).show(ui, |ui| {
+                    for header in [
+                        "Component",
+                        "Cp kJ/(kg K)",
+                        "Density kg/m³",
+                        "Viscosity mPa s",
+                    ] {
+                        ui.strong(header);
+                    }
+                    ui.end_row();
+                    for (k, name) in FLUIDS.iter().enumerate() {
+                        ui.label(*name);
+                        for x in [&mut data.cp[k], &mut data.rho[k], &mut data.mu[k]] {
+                            ui.add(
+                                DragValue::new(x)
+                                    .range(0.00001..=1e6)
+                                    .speed(0.01)
+                                    .max_decimals(6),
+                            );
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.label("Mass-weighted Cp and viscosity, additive liquid volumes.");
+                if ui.button("Restore defaults").clicked() {
+                    *data = Data::default();
+                }
+            });
+    }
 }
 impl App {
     pub fn inspector(&mut self, ctx: &Context) {
@@ -192,12 +324,12 @@ impl App {
                         Item::Unit(i) => {
                             let u = &mut self.p.units[i];
                             let kind = u.kind;
-                            heading(ui, &format!("{kind:?}"));
+                            heading(ui,&kind.label());equipment(ui,u);
                             if self.view == 1 {
                                 ui.label("Block group");
                                 ui.add(TextEdit::singleline(&mut u.block).char_limit(24).hint_text("Shared group name"));
                             }
-                            if kind == Kind::Heater {
+                            if kind == Kind::HeatExchanger {
                                 ui.label("Heat duty • negative for cooling");
                                 ui.add(DragValue::new(&mut u.duty).suffix(" kW").speed(1.).range(-1e9..=1e9));
                             }
@@ -205,9 +337,10 @@ impl App {
                                 ui.label("Well-mixed, steady level, no accumulation.");
                             }
                             let ins = self.p.inputs(i);
-                            let out = self.p.output(i);
-                            for j in ins.iter().copied().chain(out) {
-                                let label = if Some(j) == out { "Outlet" } else { "Inlet" };
+                            let outputs=self.p.outputs(i);
+                            let out=outputs.first().copied();
+                            for j in ins.iter().copied().chain(outputs){
+                                let label=if ins.contains(&j){"Inlet"}else if kind.products()==1{"Outlet"}else if self.p.streams[j].lower{"Bottom"}else{"Top"};
                                 if ui.link(format!("{label}    {}", self.p.streams[j].tag)).clicked() {
                                     self.select(Item::Stream(j));
                                 }
@@ -237,8 +370,13 @@ impl App {
                         self.r.states.get(j).copied().unwrap_or_default()
                     };
                     heading(ui, &format!("Stream   /   {}", s.tag));
-                    field(ui, "Flow", &mut s.mass, state.mass, &mut s.hourly, ["kg/s", "kg/h"], 3600., 0.);
-                    field(ui, "Temperature", &mut s.temp, state.temp, &mut s.fahrenheit, ["°C", "°F"], 1.8, 32.);
+                    field(ui, "Flow", &mut s.mass, state.mass, &mut s.hourly,None, ["kg/s", "kg/h"], 3600., 0.);
+                    field(ui, "Temperature", &mut s.temp, state.temp, &mut s.fahrenheit,Some(&mut s.kelvin), ["°C", "°F"], 1.8, 32.);
+                    if let Some(kpa)=state.pressure{
+                        ui.colored_label(TEAL,format!("Delivery   {kpa:.3} kPa abs"));
+                        ui.label(format!("Pipe Δp   {:.3} kPa   •   {:.3} m/s",state.loss,state.velocity));
+                        if state.shaft>0.{ui.label(format!("Shaft power   {:.4} kW",state.shaft));}
+                    }
                     ui.checkbox(&mut s.pin, "Pin results to flowsheet");
                     if self.view == 2 {
                         heading(ui, "P&ID symbols");
@@ -270,6 +408,7 @@ impl App {
         };
         let ins = self.p.inputs(i);
         let out = self.p.output(i);
+        let outputs = self.p.outputs(i);
         heading(ui, "Steady-state balance");
         ui.label("Total mass in = total mass out");
         ui.label("Component flow = flow × mass fraction");
@@ -281,9 +420,9 @@ impl App {
         }
         let mut sum = 0.;
         let mut energy = 0.;
-        for j in ins.iter().copied().chain(out) {
+        for j in ins.iter().copied().chain(outputs.iter().copied()) {
             let x = self.r.states[j];
-            let sign = if Some(j) == out { -1. } else { 1. };
+            let sign = if outputs.contains(&j) { -1. } else { 1. };
             heading(
                 ui,
                 &format!(
@@ -305,7 +444,7 @@ impl App {
                 energy += sign * q;
                 ui.label(format!(
                     "{m:.4} × {:.4} × {:.3}\n= {q:.4} kW",
-                    capacity(w),
+                    x.cp,
                     x.temp.unwrap()
                 ));
             } else {
@@ -313,7 +452,20 @@ impl App {
             }
         }
         if let Some(j) = out.filter(|_| !ins.is_empty()) {
-            let duty = if self.p.units[i].kind == Kind::Heater {
+            if outputs.len() == 2 {
+                let top = self.r.states[outputs[0]].mass.unwrap();
+                let bottom = self.r.states[outputs[1]].mass.unwrap();
+                ui.strong(format!(
+                    "Top {top:.5} + bottom {bottom:.5} = {:.5} kg/s",
+                    top + bottom
+                ));
+                ui.label(format!("Mass error {sum:.3e} kg/s"));
+                if self.p.units[i].kind == Kind::Column {
+                    ui.label("Fenske shortcut. Top recovery odds for benzene divided by toluene recovery odds = relative volatility raised to the ideal stage count.");
+                }
+                return;
+            }
+            let duty = if self.p.units[i].kind == Kind::HeatExchanger {
                 self.p.units[i].duty
             } else {
                 0.
@@ -335,7 +487,7 @@ impl App {
                 ui.label("Temperature = (enthalpy in + duty) / (outlet flow × outlet Cp)");
                 ui.label(format!(
                     "({incoming:.3} + {duty:.3}) / ({mass:.4} × {:.4})",
-                    capacity(x.mix.unwrap())
+                    x.cp
                 ));
                 ui.strong(format!("Outlet   {:.4} °C", x.temp.unwrap()));
             }
@@ -349,6 +501,6 @@ impl App {
             }
         }
         ui.separator();
-        ui.weak("Ideal liquid at 1 atm. Constant mass-weighted Cp in kJ/(kg K), enthalpy reference 0 °C. No phase change, heat of mixing or pressure drop.");
+        ui.weak("Incompressible liquid. Constant mass-weighted Cp in kJ/(kg K), enthalpy reference 0 °C. No phase change, heat of mixing or shaft heating. Pressure and shaft power are calculated separately.");
     }
 }

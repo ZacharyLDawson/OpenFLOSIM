@@ -92,7 +92,7 @@ impl Drawing {
         let at = |x, y| p + vec2(x, y);
         if bfd {
             self.rect(Rect::from_center_size(p, vec2(84., 48.)), PALE, c);
-            self.text(p, format!("{k:?}"), 14., c);
+            self.text(p, k.label(), if k.label().len() > 10 { 9. } else { 14. }, c);
             return;
         }
         match k {
@@ -124,8 +124,56 @@ impl Drawing {
                 self.area(vec![at(-42., -36.), at(42., 0.), at(-42., 36.)], PALE, c);
                 self.text(at(-14., 0.), "M", 19., c);
             }
-            Kind::Tank => {
+            Kind::Pump => {
                 self.line(vec![at(-42., 0.), at(42., 0.)], c, 2.);
+                self.area(vec![at(-29., 32.), at(0., 0.), at(29., 32.)], PALE, c);
+                self.area(
+                    (0..32)
+                        .map(|i| {
+                            let a = i as f32 * std::f32::consts::TAU / 32.;
+                            at(26. * a.cos(), 26. * a.sin())
+                        })
+                        .collect(),
+                    Color32::WHITE,
+                    c,
+                );
+                self.area(vec![at(-12., -15.), at(21., 0.), at(-12., 15.)], PALE, c);
+            }
+            Kind::Valve | Kind::Filter => {
+                self.line(vec![at(-42., 0.), at(42., 0.)], c, 2.);
+                if k == Kind::Valve {
+                    for x in [-26., 26.] {
+                        self.area(vec![at(x, 17.), at(x, -17.), p], PALE, c);
+                    }
+                    self.line(vec![p, at(0., -23.)], c, 2.);
+                    self.line(vec![at(-10., -23.), at(10., -23.)], c, 2.);
+                } else {
+                    self.area(
+                        vec![at(-28., 0.), at(0., -28.), at(28., 0.), at(0., 28.)],
+                        PALE,
+                        c,
+                    );
+                    for y in -3..=3 {
+                        let y = y as f32 * 6.;
+                        self.line(vec![at(0., y), at(0., y + 3.)], c, 2.);
+                    }
+                }
+            }
+            Kind::Splitter => {
+                self.area(vec![at(-42., 0.), at(42., -32.), at(42., 32.)], PALE, c);
+                self.text(at(15., 0.), "S", 18., c);
+            }
+            Kind::Tank | Kind::Column | Kind::Separator => {
+                if k.products() == 2 {
+                    for y in [-18., 18.] {
+                        self.line(vec![at(0., y), at(42., y)], c, 2.);
+                    }
+                }
+                self.line(
+                    vec![at(-42., 0.), at(if k == Kind::Tank { 42. } else { 0. }, 0.)],
+                    c,
+                    2.,
+                );
                 let mut ps = vec![];
                 for i in 0..=32 {
                     let a = i as f32 * std::f32::consts::TAU / 32.;
@@ -136,8 +184,16 @@ impl Drawing {
                 }
                 ps.push(at(25., -27.));
                 self.area(ps, Color32::WHITE, c);
+                if k == Kind::Column {
+                    for y in [-24., -12., 0., 12., 24.] {
+                        self.line(vec![at(-24., y), at(24., y)], c, 1.3);
+                    }
+                }
+                if k == Kind::Separator {
+                    self.line(vec![at(-24., 0.), at(24., 0.)], c, 1.3);
+                }
             }
-            Kind::Heater => {
+            Kind::HeatExchanger => {
                 self.line(vec![at(-42., 0.), at(42., 0.)], c, 2.);
                 self.area(
                     (0..32)
@@ -161,9 +217,16 @@ impl Drawing {
 pub fn port(p: &Project, i: usize, v: usize, out: bool) -> Pos2 {
     Pos2::from(p.units[i].pos[v]) + vec2(if out { 42. } else { -42. }, 0.)
 }
+pub fn product_port(p: &Project, i: usize, v: usize, lower: bool) -> Pos2 {
+    let mut a = port(p, i, v, true);
+    if p.units[i].kind.products() == 2 {
+        a.y += if lower { 18. } else { -18. };
+    }
+    a
+}
 pub fn route(p: &Project, j: usize, v: usize) -> Vec<Pos2> {
     let s = &p.streams[j];
-    let a = port(p, s.from, v, true);
+    let a = product_port(p, s.from, v, s.lower);
     let Some(i) = s.to else {
         let b = Pos2::from(s.end[v]);
         return vec![a, pos2(b.x, a.y), b];
@@ -198,7 +261,9 @@ pub fn flow(s: &Stream, v: f64) -> String {
     }
 }
 pub fn temperature(s: &Stream, v: f64) -> String {
-    if s.fahrenheit {
+    if s.kelvin {
+        format!("{:.2} K", v + 273.15)
+    } else if s.fahrenheit {
         format!("{:.2} °F", v * 1.8 + 32.)
     } else {
         format!("{v:.2} °C")
@@ -289,6 +354,19 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
                 }
             }
         }
+    }
+    for n in p.notes.iter().filter(|n| n.view == v) {
+        let a = Pos2::from(n.pos);
+        if n.leader {
+            let end = a + vec2(-50., 45.);
+            d.line(vec![a + vec2(0., 11.), end], BLUE, 1.2);
+            d.area(
+                vec![end, end + vec2(4., -8.), end + vec2(9., -2.)],
+                BLUE,
+                BLUE,
+            );
+        }
+        d.text(a, &n.text, 15., BLUE);
     }
     for u in &p.units {
         let a = Pos2::from(u.pos[v]);
