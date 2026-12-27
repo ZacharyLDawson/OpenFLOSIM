@@ -212,6 +212,20 @@ pub fn temperature(s: &Stream, v: f64) -> String {
 }
 pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
     let mut d = Drawing::default();
+    if v == 1 {
+        let mut groups = std::collections::BTreeMap::new();
+        for unit in &p.units {
+            if !unit.block.trim().is_empty() {
+                let area = groups.entry(&unit.block).or_insert(Rect::NOTHING);
+                area.extend_with(unit.pos[v].into());
+            }
+        }
+        for (name, bounds) in groups {
+            let area = bounds.expand2(vec2(62., 78.));
+            d.rect(area, Color32::from_rgb(246, 250, 253), LINE);
+            d.text(area.center_top() + vec2(0., 16.), name, 15., BLUE);
+        }
+    }
     for (j, s) in p.streams.iter().enumerate() {
         let path = route(p, j, v);
         let a = path[0];
@@ -232,8 +246,16 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         } else {
             s.tag.clone()
         };
-        d.text(mid - vec2(0., 14.), title, 13., INK);
-        if v != 1 && !r.failed() {
+        let height = if v == 2 && !s.valve.is_empty() {
+            38.
+        } else {
+            14.
+        };
+        d.text(mid - vec2(0., height), title, 13., INK);
+        if v == 2 {
+            d.instrumentation(s, mid);
+        }
+        if v == 0 && !r.failed() {
             let values = [
                 state.mass.map(|x| flow(s, x)),
                 state.temp.map(|x| temperature(s, x)),
@@ -285,4 +307,48 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         d.text(a + vec2(0., 54.), &u.tag, 15., INK);
     }
     d
+}
+impl Drawing {
+    fn instrumentation(&mut self, s: &Stream, mid: Pos2) {
+        let valve = mid + vec2(22., 0.);
+        if !s.valve.is_empty() {
+            for side in [-12., 12.] {
+                self.area(
+                    vec![valve, valve + vec2(side, -9.), valve + vec2(side, 9.)],
+                    Color32::WHITE,
+                    INK,
+                );
+            }
+            self.text(valve - vec2(0., 19.), &s.valve, 11., INK);
+        }
+        if s.instrument.is_empty() {
+            return;
+        }
+        let center = mid + vec2(-24., 54.);
+        self.line(vec![mid + vec2(-24., 0.), center], INK, 1.);
+        let ring = (0..36)
+            .map(|i| {
+                let a = std::f32::consts::TAU * i as f32 / 36.;
+                center + vec2(a.cos(), a.sin()) * 22.
+            })
+            .collect();
+        self.area(ring, Color32::WHITE, INK);
+        if let Some((code, number)) = s.instrument.split_once('-') {
+            self.text(center - vec2(0., 7.), code, 11., INK);
+            self.text(center + vec2(0., 7.), number, 11., INK);
+        } else {
+            self.text(center, &s.instrument, 10., INK);
+        }
+        if s.signal && !s.valve.is_empty() {
+            for i in 0..3 {
+                let a = center + vec2(22. + i as f32 * 8., 0.);
+                self.line(vec![a, a + vec2(5., 0.)], BLUE, 1.4);
+            }
+            for i in 0..5 {
+                let a = valve + vec2(0., 54. - i as f32 * 7.);
+                self.line(vec![a, a - vec2(0., 4.)], BLUE, 1.4);
+            }
+            self.line(vec![valve, valve + vec2(0., 18.)], INK, 1.);
+        }
+    }
 }

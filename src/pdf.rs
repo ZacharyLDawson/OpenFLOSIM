@@ -26,7 +26,12 @@ pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
         let v = (p - bounds.center()) * scale;
         (421. + v.x, 300. - v.y)
     };
-    let mut stream=format!("{} rg 26 538 790 2 re f BT /F 18 Tf 26 554 Td (OpenFLOSIM    /    {}) Tj ET BT /F 11 Tf 26 29 Td ({}    |    Steady state    |    Educational drawing) Tj ET\n",color(INK),VIEWS[view],escape(title));
+    let mut stream = format!(
+        "{} rg 26 538 790 2 re f BT /F 18 Tf 26 554 Td (OpenFLOSIM    /    {}) Tj ET BT /F 11 Tf 26 29 Td ({}    |    Steady state    |    Educational drawing) Tj ET\n",
+        color(INK),
+        VIEWS[view],
+        escape(title)
+    );
     for m in &d.0 {
         match m {
             Mark::Line(ps, ..) | Mark::Area(ps, ..) => {
@@ -76,12 +81,13 @@ pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
     }
     let mut pdf = String::from("%PDF-1.4\n");
     let mut xref = String::from("xref\n0 6\n0000000000 65535 f \n");
-    let objects=[
+    let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F 4 0 R >> >> /Contents 5 0 R >>".into(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
-        format!("<< /Length {} >>\nstream\n{stream}endstream",stream.len())];
+        format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
+    ];
     for (i, obj) in objects.iter().enumerate() {
         writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
         writeln!(pdf, "{} 0 obj\n{obj}\nendobj", i + 1).unwrap();

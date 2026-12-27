@@ -11,8 +11,32 @@ use std::{
     time::SystemTime,
 };
 
+fn app_icon() -> IconData {
+    let mut rgba = Vec::with_capacity(32 * 32 * 4);
+    for y in 0_i32..32 {
+        for x in 0_i32..32 {
+            let pipe = (x <= 10 && ((y - 9).abs() <= 1 || (y - 23).abs() <= 1))
+                || (x >= 20 && (y - 16).abs() <= 1);
+            let mixer = (9..=24).contains(&x) && (y - 16).abs() * 3 <= (24 - x) * 2;
+            let color = if pipe || mixer {
+                Color32::WHITE
+            } else if x + y > 39 {
+                TEAL
+            } else {
+                BLUE
+            };
+            rgba.extend_from_slice(&color.to_array());
+        }
+    }
+    IconData {
+        rgba,
+        width: 32,
+        height: 32,
+    }
+}
 fn main() -> eframe::Result {
     let viewport = ViewportBuilder::default()
+        .with_icon(app_icon())
         .with_inner_size([1310., 840.])
         .with_min_inner_size([980., 660.])
         .with_title("OpenFLOSIM");
@@ -200,41 +224,76 @@ impl App {
         }
     }
     fn home(&mut self, ctx: &Context) {
-        CentralPanel::default().frame(Frame::new().fill(Color32::WHITE)).show(ctx,|ui|{
-            let rect=ui.max_rect();
-            let offset=(rect.width()-1030.).max(40.)/2.;
-            ui.painter().rect_filled(Rect::from_min_size(rect.min,vec2(rect.width(),6.)),0.,BLUE);
-            ui.allocate_new_ui(UiBuilder::new().max_rect(rect.shrink2(vec2(offset,((rect.height()-500.)/2.).max(20.)))),|ui|{
+        CentralPanel::default().frame(Frame::new().fill(Color32::WHITE)).show(ctx, |ui| {
+            let rect = ui.max_rect();
+            let offset = (rect.width() - 1030.).max(40.) / 2.;
+            ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 6.)), 0., BLUE);
+            ui.allocate_new_ui(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 500.) / 2.).max(20.)))), |ui| {
                 ui.label(RichText::new("OpenFLOSIM").size(36.).strong().color(INK));
                 ui.label(RichText::new("Chemical process simulator").size(17.).color(TEAL));
-                ui.add_space(24.);ui.separator();ui.add_space(14.);
-                ui.horizontal_top(|ui|{
-                    ui.allocate_ui_with_layout(vec2(277.,390.),Layout::top_down(Align::Min),|ui|{
+                ui.add_space(24.);
+                ui.separator();
+                ui.add_space(14.);
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(251.);
-                        for (i,t) in ["New flowsheet","Open project…","Try a worked example"].iter().enumerate(){
-                            if ui.add_sized([251.,39.],Button::new(RichText::new(*t).size(15.).color(if i==0{Color32::WHITE}else{INK})).fill(if i==0{BLUE}else{PALE})).clicked(){
-                                match i{
-                                    0=>self.start(Project::default(),None),
-                                    1=>if let Some(path)=rfd::FileDialog::new().add_filter("OpenFLOSIM",&["ofsim"]).pick_file(){self.open(path)},
-                                    _=>{self.start(Project::example(),None);self.selected=Some(Item::Unit(2));self.run(true);}
+                        for (i, t) in ["New flowsheet", "Open project…", "Try a worked example"].iter().enumerate() {
+                            if ui
+                                .add_sized(
+                                    [251., 39.],
+                                    Button::new(RichText::new(*t).size(15.).color(if i == 0 { Color32::WHITE } else { INK })).fill(if i == 0 { BLUE } else { PALE }),
+                                )
+                                .clicked()
+                            {
+                                match i {
+                                    0 => self.start(Project::default(), None),
+                                    1 => {
+                                        if let Some(path) = rfd::FileDialog::new().add_filter("OpenFLOSIM", &["ofsim"]).pick_file() {
+                                            self.open(path)
+                                        }
+                                    }
+                                    _ => {
+                                        self.start(Project::example(), None);
+                                        self.selected = Some(Item::Unit(2));
+                                        self.run(true);
+                                    }
                                 }
                             }
                         }
-                        ui.add_space(17.);heading(ui,"Recent projects");
-                        let paths=recent();if paths.is_empty(){ui.weak("No recent files");}
-                        for path in paths{if ui.link(path.file_name().unwrap_or_default().to_string_lossy()).on_hover_text(path.display().to_string()).clicked(){self.open(path);}}
-                        ui.colored_label(RED,&self.notice);
+                        ui.add_space(17.);
+                        heading(ui, "Recent projects");
+                        let paths = recent();
+                        if paths.is_empty() {
+                            ui.weak("No recent files");
+                        }
+                        for path in paths {
+                            if ui
+                                .link(path.file_name().unwrap_or_default().to_string_lossy())
+                                .on_hover_text(path.display().to_string())
+                                .clicked()
+                            {
+                                self.open(path);
+                            }
+                        }
+                        ui.colored_label(RED, &self.notice);
                     });
-                    ui.vertical(|ui|{
+                    ui.add_space(25.);
+                    ui.vertical(|ui| {
                         ui.label(RichText::new("Worked example    /    Water mixer").size(18.).strong());
                         ui.label("Two water feeds enter an insulated mixer. Find the outlet flow and temperature.");
                         ui.add_space(8.);
-                        let (rect,response)=ui.allocate_exact_size(vec2(ui.available_width(),310.),Sense::click());
-                        let p=Project::example();let d=diagram(&p,&solve(&p),0,true);
-                        let b=d.bounds();let z=(rect.width()/b.width()).min(rect.height()/b.height());
-                        ui.painter().rect_stroke(rect,2.,Stroke::new(1_f32,LINE),StrokeKind::Inside);
-                        d.paint(ui.painter(),rect.center()-b.center().to_vec2()*z,z);
-                        if response.clicked(){self.start(p,None);self.selected=Some(Item::Unit(2));self.run(true);}
+                        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 310.), Sense::click());
+                        let p = Project::example();
+                        let d = diagram(&p, &solve(&p), 0, true);
+                        let b = d.bounds();
+                        let z = (rect.width() / b.width()).min(rect.height() / b.height());
+                        ui.painter().rect_stroke(rect, 2., Stroke::new(1_f32, LINE), StrokeKind::Inside);
+                        d.paint(ui.painter(), rect.center() - b.center().to_vec2() * z, z);
+                        if response.clicked() {
+                            self.start(p, None);
+                            self.selected = Some(Item::Unit(2));
+                            self.run(true);
+                        }
                     });
                 });
             });
@@ -455,28 +514,71 @@ impl App {
         });
     }
     fn bottom(&mut self, ctx: &Context) {
-        TopBottomPanel::bottom("status").show(ctx,|ui|{ui.horizontal(|ui|{
-            let (t,c)=if self.r.failed(){("Check errors",RED)}else if !self.r.issues.is_empty(){("Partial solution",BLUE)}else if self.running{("Live • Solved",TEAL)}else if self.r.balance.is_some(){("Solved",TEAL)}else{("Ready",INK)};
-            ui.colored_label(c,RichText::new(t).strong());ui.separator();
-            ui.label(if !self.notice.is_empty(){self.notice.clone()}else if let Some(k)=self.place{format!("Click to place {k:?}   •   Esc cancels")}else{"Drag an outlet to connect   •   Wheel to zoom   •   Drag canvas to pan   •   Del to remove".into()});
-        });});
-        TopBottomPanel::bottom("alarms").resizable(true).default_height(110.).min_height(64.).show(ctx,|ui|{
-            ui.horizontal(|ui|{
-                ui.selectable_value(&mut self.past,false,format!("Messages  ({})",self.r.issues.len()));
-                ui.selectable_value(&mut self.past,true,"Resolved");
-                ui.separator();ui.weak("Time (UTC)      Severity      Source      Description");
-            });ui.separator();
-            ScrollArea::vertical().show(ui,|ui|{
-                if self.past{for msg in self.history.iter().rev(){ui.label(msg);}return}
-                if let Some([m,q,w])=self.r.balance{ui.colored_label(TEAL,format!("{}     OK     Overall residuals       Mass  {m:.3e} kg/s       Energy  {q:.3e} kW       Max component  {w:.3e} kg/s",self.stamp));}
-                else if self.r.issues.is_empty(){ui.weak("Check the flowsheet or run the steady-state solver.");}
-                let mut jump=None;
-                for issue in &self.r.issues{
-                    let tags=issue.targets.iter().map(|i|self.tag(*i)).collect::<Vec<_>>().join(", ");
-                    let t=format!("{}     {}     {}     {}",self.stamp,if issue.warning{"Warning"}else{"Error"},tags,issue.message);
-                    if ui.selectable_label(false,RichText::new(t).color(if issue.warning{Color32::from_rgb(148,92,12)}else{RED})).clicked(){jump=issue.targets.first().copied();}
+        TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                let (t, c) = if self.r.failed() {
+                    ("Check errors", RED)
+                } else if !self.r.issues.is_empty() {
+                    ("Partial solution", BLUE)
+                } else if self.running {
+                    ("Live • Solved", TEAL)
+                } else if self.r.balance.is_some() {
+                    ("Solved", TEAL)
+                } else {
+                    ("Ready", INK)
+                };
+                ui.colored_label(c, RichText::new(t).strong());
+                ui.separator();
+                ui.label(if !self.notice.is_empty() {
+                    self.notice.clone()
+                } else if let Some(k) = self.place {
+                    format!("Click to place {k:?}   •   Esc cancels")
+                } else {
+                    "Drag an outlet to connect   •   Wheel to zoom   •   Drag canvas to pan   •   Del to remove".into()
+                });
+            });
+        });
+        TopBottomPanel::bottom("alarms").resizable(true).default_height(110.).min_height(64.).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.past, false, format!("Messages  ({})", self.r.issues.len()));
+                ui.selectable_value(&mut self.past, true, "Resolved");
+                ui.separator();
+                ui.weak("Time (UTC)      Severity      Source      Description");
+            });
+            ui.separator();
+            ScrollArea::vertical().show(ui, |ui| {
+                if self.past {
+                    for msg in self.history.iter().rev() {
+                        ui.label(msg);
+                    }
+                    return;
                 }
-                if let Some(item)=jump{self.select(item);self.fit=true;}
+                if let Some([m, q, w]) = self.r.balance {
+                    ui.colored_label(
+                        TEAL,
+                        format!(
+                            "{}     OK     Overall residuals       Mass  {m:.3e} kg/s       Energy  {q:.3e} kW       Max component  {w:.3e} kg/s",
+                            self.stamp
+                        ),
+                    );
+                } else if self.r.issues.is_empty() {
+                    ui.weak("Check the flowsheet or run the steady-state solver.");
+                }
+                let mut jump = None;
+                for issue in &self.r.issues {
+                    let tags = issue.targets.iter().map(|i| self.tag(*i)).collect::<Vec<_>>().join(", ");
+                    let t = format!("{}     {}     {}     {}", self.stamp, if issue.warning { "Warning" } else { "Error" }, tags, issue.message);
+                    if ui
+                        .selectable_label(false, RichText::new(t).color(if issue.warning { Color32::from_rgb(148, 92, 12) } else { RED }))
+                        .clicked()
+                    {
+                        jump = issue.targets.first().copied();
+                    }
+                }
+                if let Some(item) = jump {
+                    self.select(item);
+                    self.fit = true;
+                }
             });
         });
     }
@@ -795,7 +897,12 @@ mod tests {
     use super::*;
     #[test]
     fn project_round_trip_and_export() {
-        let project = Project::example();
+        let mut project = Project::example();
+        project.units[0].block = "Water feeds".into();
+        project.units[1].block = "Water feeds".into();
+        project.streams[0].valve = "FV-101".into();
+        project.streams[0].instrument = "FIC-101".into();
+        project.streams[0].signal = true;
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("mixer.ofsim");
         write_file(&path, &serde_json::to_vec(&project).unwrap()).unwrap();
@@ -806,6 +913,9 @@ mod tests {
         for v in 0..3 {
             let pdf = pdf::render(&diagram(&loaded, &r, v, true), v, "Water mixer");
             assert!(pdf.starts_with(b"%PDF-"));
+            let text = String::from_utf8_lossy(&pdf);
+            assert_eq!(text.contains("FV-101"), v == 2);
+            assert_eq!(text.contains("Water feeds"), v == 1);
             assert!(pdf.ends_with(b"%%EOF\n"));
             if let Some(folder) = std::env::var_os("OPENFLOSIM_TEST_EXPORT") {
                 write_file(&PathBuf::from(folder).join(format!("test-{v}.pdf")), &pdf).unwrap();

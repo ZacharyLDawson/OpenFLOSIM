@@ -49,6 +49,8 @@ impl Kind {
 pub type Point = [f32; 2];
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Unit {
+    #[serde(default)]
+    pub block: String,
     pub kind: Kind,
     pub tag: String,
     pub pos: [Point; 3],
@@ -73,6 +75,12 @@ impl Default for Pipe {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Stream {
+    #[serde(default)]
+    pub valve: String,
+    #[serde(default)]
+    pub instrument: String,
+    #[serde(default)]
+    pub signal: bool,
     pub tag: String,
     pub from: usize,
     pub to: Option<usize>,
@@ -104,6 +112,7 @@ impl Project {
             number += 1;
         };
         self.units.push(Unit {
+            block: String::new(),
             kind,
             tag,
             pos: [p; 3],
@@ -117,6 +126,9 @@ impl Project {
             n += 1;
         }
         self.streams.push(Stream {
+            valve: String::new(),
+            instrument: String::new(),
+            signal: false,
             tag: format!("S-{n:02}"),
             from,
             to,
@@ -215,6 +227,14 @@ fn close(a: f64, b: f64) -> bool {
 pub fn solve(p: &Project) -> Solution {
     use Item::*;
     let mut r = Solution::default();
+    if !p.valid() {
+        r.issue(
+            vec![],
+            "Invalid stream reference or drawing coordinate.",
+            false,
+        );
+        return r;
+    }
     if p.units.is_empty() {
         r.issue(vec![], "Add a feed and an outlet to begin.", false);
     }
@@ -442,6 +462,28 @@ pub fn solve(p: &Project) -> Solution {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tank_and_heater_chain() {
+        let mut p = Project::default();
+        for kind in [Kind::Feed, Kind::Tank, Kind::Heater, Kind::Outlet] {
+            p.add(kind, [0.; 2]);
+        }
+        for i in 0..3 {
+            p.connect(i, Some(i + 1), [0.; 2]);
+        }
+        p.streams[0].temp = Some(25.);
+        p.streams[2].mass = Some(2.);
+        p.units[2].duty = 83.6;
+        let r = solve(&p);
+        assert_eq!(r.states[0].mass, Some(2.));
+        assert!(close(r.states[2].temp.unwrap(), 35.));
+        assert!(r.balance.unwrap().iter().all(|v| v.abs() < 1e-8));
+        p.streams[0].temp = None;
+        let partial = solve(&p);
+        assert!(!partial.failed() && partial.balance.is_none());
+        p.streams[0].mix = [0.5, 0.5, 0.];
+        assert!(solve(&p).failed());
+    }
     #[test]
     fn mixer_and_inverse() {
         let mut p = Project::example();
