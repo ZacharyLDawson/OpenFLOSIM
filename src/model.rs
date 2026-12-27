@@ -65,7 +65,30 @@ impl Material {
 }
 pub fn catalog() -> &'static [Material] {
     static STORE: std::sync::OnceLock<Vec<Material>> = std::sync::OnceLock::new();
-    STORE.get_or_init(|| serde_json::from_str(include_str!("catalog.json")).unwrap())
+    STORE.get_or_init(|| {
+        let d = Data::default();
+        let mut rows: Vec<Material> = serde_json::from_str(include_str!("catalog.json")).unwrap();
+        for (i, name) in FLUIDS.iter().enumerate() {
+            rows.insert(
+                i,
+                Material {
+                    name: name.to_string(),
+                    reference: [
+                        "7732-18-5 · H2O",
+                        "71-43-2 · C6H6",
+                        "108-88-3 · C7H8",
+                        "67-56-1 · CH4O",
+                    ][i]
+                        .into(),
+                    mw: d.mw[i],
+                    rho: d.rho[i],
+                    cp: d.cp[i],
+                    mu: d.mu[i],
+                },
+            );
+        }
+        rows
+    })
 }
 
 pub const CP: Mix = base([4.18, 135.69 / MW[1], 157.09 / MW[2], 80.24 / MW[3]], 1.);
@@ -289,6 +312,24 @@ impl Default for Data {
     }
 }
 impl Data {
+    pub fn concentrations(self, w: Mix) -> Mix {
+        let rho = self.density(w);
+        w.map(|x| x * rho)
+    }
+    pub fn from_concentrations(self, mut c: Mix, balance: usize) -> Option<Mix> {
+        if balance >= N || c.iter().any(|v| !v.is_finite() || *v < 0.) {
+            return None;
+        }
+        c[balance] = 0.;
+        let remaining = 1. - c.iter().zip(self.rho).map(|(v, r)| v / r).sum::<f64>();
+        if remaining < -1e-12 {
+            return None;
+        }
+        c[balance] = remaining.max(0.) * self.rho[balance];
+        let total: f64 = c.iter().sum();
+        Some(c.map(|v| v / total))
+    }
+
     pub fn molar(&self, w: Mix) -> bool {
         w.iter().zip(self.mw).all(|(v, m)| *v == 0. || m > 0.)
     }
@@ -328,7 +369,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
-            names: names(),
+            names: vec!["Water".into()],
             display: Default::default(),
             mass_only: false,
             data: Default::default(),
@@ -340,6 +381,58 @@ impl Default for Project {
     }
 }
 impl Project {
+    pub fn index(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|n| n.eq_ignore_ascii_case(name))
+    }
+    pub fn remove_material(&mut self, k: usize) -> Result<(), &'static str> {
+        if self.names.len() <= 1 || k >= self.names.len() {
+            return Err("Add a replacement before removing the last component.");
+        }
+        if self
+            .units
+            .iter()
+            .any(|u| u.spec.product.is_some_and(|r| r.component == k))
+        {
+            return Err("Change the key component in the separation specification first.");
+        }
+        if self
+            .streams
+            .iter()
+            .any(|s| self.units[s.from].kind == Kind::Feed && s.mix[k] > 0.)
+            || self
+                .units
+                .iter()
+                .any(|u| u.kind == Kind::Feed && u.detached.as_ref().is_some_and(|s| s.mix[k] > 0.))
+        {
+            return Err("In use. Set its fraction to zero on each feed first, including disconnected feeds.");
+        }
+        let shift = |x: &mut Mix, pad: f64| {
+            x[k..].rotate_left(1);
+            x[N - 1] = pad;
+        };
+        self.names.remove(k);
+        shift(&mut self.data.mw, 0.);
+        shift(&mut self.data.cp, 1.);
+        shift(&mut self.data.rho, 1.);
+        shift(&mut self.data.mu, 1.);
+        for s in &mut self.streams {
+            shift(&mut s.mix, 0.);
+        }
+        for u in &mut self.units {
+            if let Some(s) = &mut u.detached {
+                shift(&mut s.mix, 0.);
+            }
+            if u.kind != Kind::Splitter {
+                shift(&mut u.spec.recovery, 0.5);
+            }
+            if let Some(r) = &mut u.spec.product {
+                if r.component > k {
+                    r.component -= 1;
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn add_material(&mut self, m: &Material) -> Result<(), &'static str> {
         let k = self.names.len();
         if k >= N {
@@ -356,6 +449,15 @@ impl Project {
             return Err("Already in this project.");
         }
         self.names.push(m.name.trim().to_owned());
+        for u in &mut self.units {
+            if matches!(u.kind, Kind::Column | Kind::Separator) {
+                u.spec.recovery[k] = match m.name.trim().to_ascii_lowercase().as_str() {
+                    "benzene" => 0.9,
+                    "toluene" => 0.1,
+                    _ => 0.5,
+                };
+            }
+        }
         self.data.mw[k] = m.mw;
         self.data.rho[k] = m.rho;
         self.data.cp[k] = m.cp;
@@ -372,9 +474,19 @@ impl Project {
             }
             number += 1;
         };
+        let mut recovery = [0.5; N];
+        if kind != Kind::Splitter {
+            if let Some(b) = self.index("Benzene") {
+                recovery[b] = 0.9;
+            }
+            if let Some(t) = self.index("Toluene") {
+                recovery[t] = 0.1;
+            }
+        }
         self.units.push(Unit {
             detached: None,
             spec: Spec {
+                recovery,
                 pressure: match kind {
                     Kind::Valve => 10.,
                     Kind::Filter => 5.,
@@ -413,7 +525,11 @@ impl Project {
             bend: [None; 3],
             mass: None,
             temp: None,
-            mix: base([1., 0., 0., 0.], 0.),
+            mix: {
+                let mut w = [0.; N];
+                w[self.index("Water").unwrap_or(0)] = 1.;
+                w
+            },
             pipe: self.defaults,
             pin: false,
             hourly: false,
@@ -490,7 +606,10 @@ impl Project {
         p
     }
     pub fn column_example() -> Self {
-        let mut p = Self::default();
+        let mut p = Self {
+            names: names(),
+            ..Self::default()
+        };
         for (k, point) in [
             (Kind::Feed, [80., 240.]),
             (Kind::Column, [400., 240.]),
@@ -546,8 +665,7 @@ impl Project {
     }
     pub fn valid(&self) -> bool {
         let ok = |p: &Point| p.iter().all(|v| v.abs() < 1e6);
-        (4..=N).contains(&self.names.len())
-            && self.names[..4] == FLUIDS
+        (1..=N).contains(&self.names.len())
             && self.data.mw.iter().all(|m| (0.0..=1e9).contains(m))
             && self
                 .streams
@@ -828,11 +946,13 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
                 recovery = [other; N];
                 recovery[k] = 1. - spec.bottoms / 100.;
             } else if u.kind == Kind::Column {
-                if w[4..].iter().any(|x| *x > 0.)
-                    || w[0] > 0.
-                    || w[3] > 0.
-                    || w[1] <= 0.
-                    || w[2] <= 0.
+                let b = p.index("Benzene").unwrap_or(0);
+                let t = p.index("Toluene").unwrap_or(0);
+                if p.index("Benzene").is_none()
+                    || p.index("Toluene").is_none()
+                    || w[b] <= 0.
+                    || w[t] <= 0.
+                    || !close(w[b] + w[t], 1.)
                     || u.spec.volatility <= 1.
                     || !(1..=100).contains(&u.spec.stages)
                 {
@@ -845,7 +965,7 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
                 }
                 // Fenske separation factor at total reflux, expressed as recovery odds.
                 let factor = u.spec.volatility.powi(u.spec.stages as i32);
-                recovery[2] = recovery[1] / (recovery[1] + factor * (1. - recovery[1]));
+                recovery[t] = recovery[b] / (recovery[b] + factor * (1. - recovery[b]));
             }
             let fraction = (0..N).map(|k| recovery[k] * w[k]).sum::<f64>();
             if !(0. < fraction && fraction < 1.)
@@ -1009,7 +1129,9 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
     for (j, s) in p.streams.iter().enumerate() {
         let x = r.states[j];
         let w = x.mix.unwrap();
-        if (w[0] > 0. || w[3] > 0.) && (w[1] > 0. || w[2] > 0.) {
+        let has = |name| p.index(name).is_some_and(|k| w[k] > 0.);
+        let reference = FLUIDS.map(has);
+        if (has("Water") || has("Methanol")) && (has("Benzene") || has("Toluene")) {
             r.issue(
                 vec![Stream(j)],
                 "Use water / methanol or benzene / toluene for thermal calculations.",
@@ -1026,17 +1148,23 @@ fn forward(p: &Project, report_pressure: bool) -> Solution {
         };
         if !t.is_finite() || t <= -273.15 {
             r.issue(vec![Stream(j)], "Check absolute temperature.", false);
-        } else if w[4..].iter().any(|x| *x > 0.) && (t - 25.).abs() > 5. {
+        } else if p
+            .names
+            .iter()
+            .enumerate()
+            .any(|(k, n)| w[k] > 0. && !FLUIDS.contains(&n.as_str()))
+            && (t - 25.).abs() > 5.
+        {
             r.issue(vec![Stream(j)],"Constant properties assumed away from 25 °C. Check liquid phase and property data at this temperature.",true);
         }
-        let range = if w[3] > 0. {
+        let range = if has("Methanol") {
             10.0..=55.0
-        } else if w[0] > 0. {
+        } else if has("Water") {
             1.0..=95.0
         } else {
             10.0..=70.0
         };
-        if !range.contains(&t) && w[..4].iter().any(|v| *v > 0.) {
+        if !range.contains(&t) && reference.contains(&true) {
             r.issue(
                 vec![Stream(j)],
                 "Outside classroom liquid model. Use 1–95 °C for water, 10–55 °C for methanol mixtures or 10–70 °C for aromatics.",
@@ -1081,6 +1209,7 @@ mod tests {
         p.streams[0].temp = None;
         let partial = solve(&p);
         assert!(!partial.failed() && partial.balance.is_none());
+        p.names = names();
         p.streams[0].mix = base([0.5, 0.5, 0., 0.], 0.);
         assert!(solve(&p).failed());
     }
@@ -1171,6 +1300,7 @@ mod tests {
         let x = convert(w, true, MW);
         assert!(close(convert(x, false, MW)[1], 0.4));
         let mut p = Project::example();
+        p.names = names();
         p.streams[0].mix = base([0., 1., 0., 0.], 0.);
         p.streams[1].mix = base([0., 0., 1., 0.], 0.);
         p.streams[1].temp = Some(60.);
@@ -1183,8 +1313,9 @@ mod tests {
 #[test]
 fn extended_components() {
     let mut p = Project::example();
+    p.names = names();
     assert!(catalog().len() > 400 && catalog().iter().all(Material::valid));
-    for m in catalog().iter().filter(|m| m.mw > 0.).take(5) {
+    for m in catalog().iter().skip(4).filter(|m| m.mw > 0.).take(5) {
         p.add_material(m).unwrap();
     }
     p.streams[0].mix = [0.; N];
@@ -1211,4 +1342,34 @@ fn extended_components() {
     let loaded: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
     assert_eq!(loaded.names[9], "Custom test");
     assert!(close(solve(&loaded).states[2].mix.unwrap()[9], 2. / 3.));
+}
+
+#[test]
+fn concentration_and_removal() {
+    let mut p = Project::example();
+    assert_eq!(p.names, ["Water"]);
+    p.add_material(&catalog()[1]).unwrap();
+    p.add_material(&catalog()[3]).unwrap();
+    let mut c = [0.; N];
+    c[2] = 100.;
+    let w = p.data.from_concentrations(c, 0).unwrap();
+    assert!(close(p.data.concentrations(w)[2], 100.));
+    c[2] = 800.;
+    assert!(p.data.from_concentrations(c, 0).is_none());
+    p.streams[0].mix = w;
+    assert!(p.remove_material(0).is_err());
+    assert!(p.remove_material(2).is_err());
+    p.remove_material(1).unwrap();
+    assert_eq!(p.names, ["Water", "Methanol"]);
+    let r = solve(&p);
+    assert!(!r.failed());
+    let out = r.states[2].mix.unwrap();
+    let expected = 200.
+        / p.data.density(p.streams[0].mix)
+        / (2. / p.data.density(p.streams[0].mix) + 1. / 997.);
+    assert!(close(p.data.concentrations(out)[1], expected));
+    let mut col = Project::column_example();
+    let before = solve(&col).states[1].mass;
+    col.remove_material(0).unwrap();
+    assert_eq!(solve(&col).states[1].mass, before);
 }

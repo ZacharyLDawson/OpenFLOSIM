@@ -586,7 +586,7 @@ impl App {
                         for &t in headers{
                             ui.strong(t);
                         }
-                        ui.end_row();
+                        ui.strong("Mass concentration");ui.end_row();
                         for (j,s) in self.p.streams.iter().enumerate(){
                             let Some(dest)=s.to else{continue};
                             if !self.workbook && self.p.units[dest].kind!=Kind::Outlet {continue}
@@ -605,6 +605,8 @@ impl App {
                             if let Some(w)=x.mix{
                                 ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",self.p.names[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
                             }
+                            if let Some(w)=x.mix{let c=self.p.data.concentrations(w);
+ ui.label(self.p.names.iter().enumerate().filter(|(k,_)|w[*k]>0.).map(|(k,n)|format!("{n} {}",quantity(DENSITY,self.p.display.density,c[k]))).collect::<Vec<_>>().join(" / "));}
                             ui.end_row();
                         }
                     });
@@ -982,6 +984,7 @@ impl App {
             dst.push(self.p.clone());
             self.p = data;
             self.materials = Default::default();
+            self.ribbon.clipboard = None;
             self.restored = true;
             self.snapshot.clone_from(&self.p);
             self.wire = None;

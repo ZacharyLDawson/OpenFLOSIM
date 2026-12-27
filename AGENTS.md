@@ -28,3 +28,5 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 - Use tagged equipment, draggable ports, orthogonal editable routes, loose ends, pan and zoom, optional stream labels and pinned result tables. Keep unfinished drawings quiet until Check or Run. Bottom alarm list should show time, severity, tag, actionable message, jump to the problem and resolved history.
 - Share process data across PFD (default), BFD and P&ID. Keep equipment positions, loose ends and bends synchronized. Preserve per-view notes. Support block grouping, piping details, instrument symbols and control connections. Export each view as PDF. Never invent controls or imply engineering certification.
 - Keep GitHub main in sync through tested milestones when authorized. Commit Cargo.lock. Exclude build products and credentials. Run cargo fmt, cargo test and cargo build --release and smoke-test the Windows executable.
+
+- Start blank projects with water only. Resolve chemical identities by name after component removal. Keep mass concentration and fraction conversions consistent with additive volumes.

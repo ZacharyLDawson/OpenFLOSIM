@@ -142,7 +142,10 @@ fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) 
             .checkbox(&mut on, "Specify purity and recovery")
             .changed()
         {
-            spec.product = on.then_some(ProductSpec::default());
+            spec.product = on.then_some(ProductSpec {
+                component: names.iter().position(|n| n == "Methanol").unwrap_or(0),
+                ..Default::default()
+            });
         }
         if let Some(rule) = &mut spec.product {
             ComboBox::from_label("Key component")
@@ -198,7 +201,9 @@ fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) 
             ui.label("Binary shortcut • total reflux selectivity");
             ui.add(Slider::new(&mut spec.stages, 1..=40).text("Ideal stages"));
             ui.add(Slider::new(&mut spec.volatility, 1.01..=6.).text("Relative volatility"));
-            ui.add(Slider::new(&mut spec.recovery[1], 0.01..=0.99).text("Benzene recovery"));
+            if let Some(b) = names.iter().position(|n| n == "Benzene") {
+                ui.add(Slider::new(&mut spec.recovery[b], 0.01..=0.99).text("Benzene recovery"));
+            }
             ui.weak("Benzene + toluene only. Products returned to feed temperature. Reboiler and condenser loads excluded.");
         }
         Kind::Splitter => {
@@ -350,19 +355,16 @@ fn composition(
                         .filter(|j| *j != k)
                         .map(|j| fractions[j])
                         .sum();
-                    let other = match k {
-                        0 => 3,
-                        3 => 0,
-                        1 => 2,
-                        2 => 1,
-                        _ => 0,
-                    };
+                    let other = (0..names.len()).find(|&j| j != k && (!mole || data.mw[j] > 0.));
+                    if rest == 0. && other.is_none() {
+                        return;
+                    }
                     for (j, x) in fractions.iter_mut().enumerate() {
                         *x = if j == k {
                             value / 100.
                         } else if rest > 0. {
                             *x / rest * (1. - value / 100.)
-                        } else if j == other {
+                        } else if Some(j) == other {
                             1. - value / 100.
                         } else {
                             0.
@@ -396,13 +398,13 @@ impl App {
             return;
         }
         Window::new("Components   /   Liquid properties")
-            .default_width(695.)
+            .default_width(760.)
             .open(&mut self.fluids)
             .show(ctx, |ui| {
                 let panel=&mut self.materials;
  panel.tabs(ui,self.p.names.len());
  if panel.tab!=0{panel.body(ui,&mut self.p);return;}
- let data=&mut self.p.data;
+ let mut remove=None;let data=&mut self.p.data;
  let names=&self.p.names;
  ui.label("Constant liquid properties • edits apply to this project");ui.weak("Check phase and miscibility separately. No reaction, phase change or heat of dilution.");
  ScrollArea::vertical().max_height(350.).show(ui,|ui|{
@@ -432,13 +434,13 @@ impl App {
                             1e-5,
                             1e6,
                         );
+                        if ui.small_button("Remove").clicked(){remove=Some(k);}
                         ui.end_row();
                     }
                 });
                 });ui.label("Mass-weighted Cp and viscosity, additive liquid volumes.");
-                if ui.button("Reset original four fluids").clicked() {
-                    let d=Data::default();data.cp[..4].copy_from_slice(&d.cp[..4]);data.rho[..4].copy_from_slice(&d.rho[..4]);data.mu[..4].copy_from_slice(&d.mu[..4]);
-                }
+ if let Some(k)=remove{panel.message=match self.p.remove_material(k){Ok(())=>{self.ribbon.clipboard=None;"Removed. Undo restores the component.".into()},Err(e)=>e.into()};}
+ ui.colored_label(BLUE,&panel.message);
             });
     }
 }
@@ -824,7 +826,7 @@ fn stream_controls(
     }
     composition(ui, s, state, feed, search, names, data);
     if let Some(w) = if feed { Some(s.mix) } else { state.mix } {
-        ui.collapsing("Density & concentrations", |ui| {
+        ui.collapsing("Density & mass concentrations", |ui| {
             let rho = data.density(w);
             selector(ui, DENSITY, &mut display.density);
             let density = |x| quantity(DENSITY, display.density, x);

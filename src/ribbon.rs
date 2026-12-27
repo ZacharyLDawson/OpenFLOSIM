@@ -421,6 +421,10 @@ impl App {
             };
             text.push_str(&format!(",\"{prefix}{safe} mass fraction\""));
         }
+        for n in &self.p.names {
+            let safe = n.replace('"', "\"\"");
+            text.push_str(&format!(",\"Concentration {safe} kg/m³\""));
+        }
         text.push('\n');
         for (s, x) in self.p.streams.iter().zip(&self.r.states) {
             let mut tag = s.tag.replace('"', "\"\"");
@@ -428,13 +432,18 @@ impl App {
                 tag.insert(0, '\'');
             }
             let temp = x.temp.map(|t| t.to_string()).unwrap_or_default();
+            let concentrations = self.p.data.concentrations(x.mix.unwrap())[..self.p.names.len()]
+                .iter()
+                .map(f64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
             let fractions = x.mix.unwrap()[..self.p.names.len()]
                 .iter()
                 .map(f64::to_string)
                 .collect::<Vec<_>>()
                 .join(",");
             text.push_str(&format!(
-                "\"{tag}\",{},{temp},{},{},{},{},{fractions}\n",
+                "\"{tag}\",{},{temp},{},{},{},{},{fractions},{concentrations}\n",
                 x.mass.unwrap(),
                 x.pressure.map(|v| v.to_string()).unwrap_or_default(),
                 x.pressure

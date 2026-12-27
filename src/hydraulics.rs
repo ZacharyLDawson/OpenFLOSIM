@@ -214,6 +214,9 @@ mod tests {
             p.connect(0, Some(1), [0.; 2]);
             p.connect(1, Some(2), [0.; 2]);
             p.connect(1, Some(3), [0.; 2]);
+            for m in &catalog()[1..4] {
+                p.add_material(m).unwrap();
+            }
             p.streams[0].mix = base([0., 0.4, 0.6, 0.], 0.);
             p.streams[0].mass = Some(1.);
             p.streams[0].temp = Some(25.);

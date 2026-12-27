@@ -18,11 +18,12 @@ Each example opens with the solver running. Change an input to recalculate, or u
 
 ## Components and mixtures
 
-Choose **Home → Components** to open the component manager. Projects start with four components and support 32 in total. Double-click a stream or unit to open a movable property editor. **Dock right** returns it to the sidebar.
+Choose **Home → Components** to open the component manager. New projects start with water alone and support 32 components. Remove unused materials on the **Project** tab. Keep at least one material and clear any feed fractions or key-component specifications that use the material first. Double-click a stream or unit to open a movable property editor. **Dock right** returns it to the sidebar.
 
-- **Find liquids** searches 499 additional entries by name, formula or CAS number where available. Click **Add** to make a material available throughout the project.
+- **Find liquids** searches 503 entries by name, formula or CAS number where available. Click **Add** to make a material available throughout the project.
 - **Custom material** accepts any name, positive density, specific heat capacity and dynamic viscosity. Leave molar mass at zero for a bulk material. For a single compound the optional [PubChem lookup](https://pubchem.ncbi.nlm.nih.gov/pug_rest/PUG_REST_Tutorial.html) sends the entered name over HTTPS using Windows curl. Check the returned formula. It supplies only molecular weight.
 - **Feed composition** accepts independent mass or mole percentages. Select the feed, enter a total of 100% and choose **Apply to feed**. Molar units require molecular weights for all nonzero components.
+- **Mass concentration** accepts component mass per final liquid volume. Choose a feed, balance fluid and units such as g/L or mg/L. The balance fluid fills the remaining volume using additive liquid volumes. **Apply to feed** stores equivalent mass fractions. Later property changes keep these fractions fixed. Stream results use component mass fraction times mixture density. Workbook CSV concentrations are in kg/m³.
 - **Project** displays and edits the constant properties used for calculations. Save the project to retain changes.
 
 The offline catalog contains calculated estimates from [Thermo](https://thermo.readthedocs.io/thermo.chemical.html) at 298.15 K and 101325 Pa and [Laliberté aqueous solution correlations](https://thermo.readthedocs.io/thermo.electrochem.html) at 298.15 K. Regenerate it with `python tools/catalog.py` using thermo 0.6.1 and chemicals 1.5.2. Solution concentrations are mass percentages. A solution is tracked as one bulk material, so dilution does not recalculate its properties. Check phase, miscibility and validity at other conditions separately. The model omits reactions, dissociation, heat of dilution and phase change.

@@ -6,11 +6,12 @@ pub struct Panel {
     pub tab: usize,
     query: String,
     draft: Material,
-    message: String,
+    pub message: String,
     pending: Option<Receiver<(String, Result<(String, f64), String>)>>,
     feed: Option<usize>,
     amounts: Mix,
     mole: bool,
+    balance: usize,
 }
 impl Panel {
     pub fn tabs(&mut self, ui: &mut Ui, count: usize) {
@@ -20,6 +21,7 @@ impl Panel {
                 "Find liquids",
                 "Custom material",
                 "Feed composition",
+                "Mass concentration",
             ]
             .iter()
             .enumerate()
@@ -136,7 +138,10 @@ impl Panel {
                         .request_repaint_after(std::time::Duration::from_millis(120));
                     if let Ok((name, result)) = rx.try_recv() {
                         self.pending = None;
-                        if name == d.name.trim() {
+                        if name != d.name.trim() {
+                            self.message =
+                                "Name changed. Run the lookup again for this material.".into();
+                        } else {
                             self.message = match result {
                                 Ok((formula, mw)) => {
                                     d.mw = mw;
@@ -164,6 +169,105 @@ impl Panel {
         ui.separator();
         ui.colored_label(BLUE, &self.message);
     }
+    fn concentration(&mut self, ui: &mut Ui, p: &mut Project, j: usize) {
+        let s = &mut p.streams[j];
+        if self.feed != Some(j) {
+            self.amounts = p.data.concentrations(s.mix);
+            self.balance = p.names.iter().position(|n| n == "Water").unwrap_or(0);
+            self.feed = Some(j);
+        }
+        if p.names.len() < 2 {
+            ui.label(
+                "Add another material under Find liquids or Custom material to prepare a mixture.",
+            );
+        }
+        self.balance = self.balance.min(p.names.len() - 1);
+        ui.horizontal(|ui| {
+            ui.label("Balance fluid");
+            ComboBox::from_id_salt("balance")
+                .selected_text(&p.names[self.balance])
+                .show_ui(ui, |ui| {
+                    for (k, n) in p.names.iter().enumerate() {
+                        if ui.selectable_value(&mut self.balance, k, n).changed() {
+                            self.message.clear();
+                        }
+                    }
+                });
+            ui.label("Units");
+            ComboBox::from_id_salt("conc")
+                .selected_text(scale(DENSITY, p.display.density).0)
+                .show_ui(ui, |ui| {
+                    for (i, (unit, _)) in DENSITY.iter().enumerate() {
+                        ui.selectable_value(&mut p.display.density, i, *unit);
+                    }
+                });
+        });
+        ui.weak("Enter component mass per final mixture volume. The balance fluid fills the remaining volume.");
+        let (unit, f) = scale(DENSITY, p.display.density);
+        let preview = p.data.from_concentrations(self.amounts, self.balance);
+        if let Some(w) = preview {
+            self.amounts[self.balance] = p.data.concentrations(w)[self.balance];
+        }
+        ScrollArea::vertical().max_height(260.).show(ui, |ui| {
+            Grid::new("concentration").striped(true).show(ui, |ui| {
+                ui.strong("Component");
+                ui.strong("Concentration");
+                ui.strong("Mass %");
+                ui.end_row();
+                for (k, n) in p.names.iter().enumerate() {
+                    ui.label(n);
+                    if k == self.balance {
+                        ui.colored_label(
+                            TEAL,
+                            preview
+                                .map(|_| quantity(DENSITY, p.display.density, self.amounts[k]))
+                                .unwrap_or_else(|| "Over capacity".into()),
+                        );
+                    } else {
+                        let mut v = self.amounts[k] * f;
+                        if ui
+                            .add(
+                                DragValue::new(&mut v)
+                                    .suffix(format!(" {unit}"))
+                                    .speed(0.1 * f)
+                                    .range(0.0..=1e12)
+                                    .max_decimals(9),
+                            )
+                            .changed()
+                        {
+                            self.amounts[k] = v / f;
+                            self.message.clear();
+                        }
+                    }
+                    ui.label(
+                        preview
+                            .map(|w| format!("{:.6}", 100. * w[k]))
+                            .unwrap_or_default(),
+                    );
+                    ui.end_row();
+                }
+            });
+        });
+        if let Some(w) = p.data.from_concentrations(self.amounts, self.balance) {
+            ui.label(format!(
+                "Mixture density   {}",
+                quantity(DENSITY, p.display.density, p.data.density(w))
+            ));
+            if ui.button("Apply to feed").clicked() {
+                s.mix = w;
+                s.mole = false;
+                self.message = format!(
+                    "Applied to {} as mass fractions. Property edits preserve those fractions.",
+                    s.tag
+                );
+            }
+        } else {
+            ui.colored_label(
+                RED,
+                "Component volumes exceed the final volume. Reduce the concentrations.",
+            );
+        }
+    }
     fn recipe(&mut self, ui: &mut Ui, p: &mut Project) {
         let feeds: Vec<_> = p
             .streams
@@ -189,11 +293,12 @@ impl Panel {
                         );
                     }
                 });
-            if ui
-                .selectable_value(&mut self.mole, false, "Mass %")
-                .changed()
-                | ui.selectable_value(&mut self.mole, true, "Mole %")
+            if self.tab != 4
+                && (ui
+                    .selectable_value(&mut self.mole, false, "Mass %")
                     .changed()
+                    | ui.selectable_value(&mut self.mole, true, "Mole %")
+                        .changed())
             {
                 self.feed = None;
             }
@@ -205,6 +310,10 @@ impl Panel {
                 self.amounts = [0.; N];
             }
         });
+        if self.tab == 4 {
+            self.concentration(ui, p, j);
+            return;
+        }
         let s = &mut p.streams[j];
         if self.feed != Some(j) {
             if self.mole && !p.data.molar(s.mix) {
@@ -301,6 +410,9 @@ fn lookup(name: &str) -> Result<(String, f64), String> {
         .output()
         .map_err(|_| "PubChem unavailable. Enter the properties manually.")?;
     let err = "No unique PubChem result. Check the name or enter the properties manually.";
+    if !output.status.success() {
+        return Err(err.into());
+    }
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|_| err)?;
     let rows = json["PropertyTable"]["Properties"].as_array().ok_or(err)?;
     if rows.len() != 1 {

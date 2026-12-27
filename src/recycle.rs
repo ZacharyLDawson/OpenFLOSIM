@@ -182,6 +182,7 @@ fn loop_closes() {
     assert!(r.balance.unwrap().iter().all(|x| x.abs() < 1e-8));
     assert!(r.states[0].pressure.is_some() && r.states[7].pressure.is_none());
     p.mass_only = true;
+    p.names = names();
     p.streams[0].mix = base([0.6, 0., 0., 0.4], 0.);
     let r = solve(&p);
     assert!(!r.failed());
