@@ -1,10 +1,10 @@
 # OpenFLOSIM
 
-Build an MIT-licensed Windows desktop process simulator for first- through third-year chemical engineering students. Use Rust and egui, with an original, compact light interface and a tabbed command ribbon. Deliver a standalone executable. Keep the GitHub README and logo current. The following describes the roadmap as well as the first milestone. Check the code before claiming a feature ships.
+Build an MIT-licensed Windows desktop process simulator for chemical engineering workflows. Keep Simple mode approachable for students and Advanced mode useful for engineering studies. Share the solver, units and project format across modes. Use Rust and egui, with an original, compact light interface and a tabbed command ribbon. Deliver a standalone executable. Keep the GitHub README and logo current. The following describes the roadmap as well as the first milestone. Check the code before claiming a feature ships.
 
 - Preserve older .ofsim projects through serde defaults and aliases. Keep both product ports distinct in splitters, separators and columns.
 - Snap nearby connected ports within 12 screen pixels by default. Respect the user threshold and Alt override. Only physical pipe elevation contributes to pressure.
-- Keep solved products visible above balance errors. Test the six ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
+- Keep solved products visible above balance errors. Test the ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
 - Explain the scope of series hydraulics, column shortcuts and tank inventory projections in the model guide.
 
 - Keep the executable and window icons in sync with app_icon.png. Use Cargo package metadata in the title and ribbon.
@@ -20,7 +20,7 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 - Show calculation should explain equations, substitutions, units, assumptions and model limits. Flag conflicting fields together and describe what to change. Avoid plausible guesses when inputs or models are missing.
 - Offer searchable offline fluids including water, benzene, toluene and methanol. Convert mass and mole percent and per-field units without changing physical values. Document property sources and validity. Assess CoolProp and verify each supported mixture before enabling it. Only redistribute compatible data and dependencies.
 - Extend to tanks, heaters, coolers, exchangers, pumps, valves, pressure-driven flow and phase equilibrium. Support editable pipe defaults and individual length, diameter, roughness and elevation before and after drawing. Screen distance has no physical meaning.
-- Run should solve and update on edits until Stop. Add transient operation with time controls, tank accumulation, live valve and feed changes and trends after steady state. Enable modes only when implemented.
+- Auto-solve feasible connected flowsheets. Run should solve and update on edits until Stop. Add transient operation with time controls, tank accumulation, live valve and feed changes and trends after steady state. Enable modes only when implemented.
 
 ## Workspace
 
@@ -30,3 +30,11 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 - Keep GitHub main in sync through tested milestones when authorized. Commit Cargo.lock. Exclude build products and credentials. Run cargo fmt, cargo test and cargo build --release and smoke-test the Windows executable.
 
 - Start blank projects with water only. Resolve chemical identities by name after component removal. Keep mass concentration and fraction conversions consistent with additive volumes.
+
+## Engineering development
+
+- In mass-only mode a named material is sufficient. Require molar mass for mole units and density for volume conversions. Never silently substitute water properties for missing values. Keep the humid-air recycle case as a regression.
+- Preserve the distinction between drawing variants, equipment-family equations and independent design studies. Explain the input data and limitations next to each model. Keep signed gas shaft work separate from pumping power.
+- Check linear constraint rank, conflicting links, reverse solutions, split assumptions and recycle closure. Never label a partial degrees-of-freedom count as proof of convergence.
+- Verify flash results against an independent reference. Keep unverified phase splits, plant-wide dynamics, rate-based equipment design and protective system sizing out of feature claims. Record model sources and tolerances.
+- Preserve the user's local projects. Stage only intentional source and example files. Keep versioned release builds and development snapshots clearly distinguished.
