@@ -1,6 +1,11 @@
 # OpenFLOSIM
 
-Build an MIT-licensed Windows desktop process simulator for first- through third-year chemical engineering students. Use Rust and egui, with an original, compact light interface. Deliver a standalone executable. Keep README.md empty until requested. The following describes the roadmap as well as the first milestone. Check the code before claiming a feature ships.
+Build an MIT-licensed Windows desktop process simulator for first- through third-year chemical engineering students. Use Rust and egui, with an original, compact light interface and a tabbed command ribbon. Deliver a standalone executable. Keep the GitHub README and logo current. The following describes the roadmap as well as the first milestone. Check the code before claiming a feature ships.
+
+- Preserve older .ofsim projects through serde defaults and aliases. Keep both product ports distinct in splitters, separators and columns.
+- Snap nearby connected ports within 12 screen pixels by default. Respect the user threshold and Alt override. Only physical pipe elevation contributes to pressure.
+- Keep solved products visible above balance errors. Test the three ready-to-run examples, inverse pressure solve and simultaneous mixer balances.
+- Explain the scope of series hydraulics, column shortcuts and tank inventory projections in the model guide.
 
 ## Learning and physics
 
