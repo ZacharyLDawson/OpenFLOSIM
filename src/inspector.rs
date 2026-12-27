@@ -119,7 +119,7 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
                                             data.molar(w)
                                         }
                                     }),
-                                SelectableLabel::new(k == i, *unit),
+                                Button::selectable(k == i, *unit),
                             )
                             .clicked()
                         {
@@ -625,7 +625,7 @@ fn composition(
             s.mole = false;
         }
         if ui
-            .add_enabled(molar, SelectableLabel::new(mole, "Mole %"))
+            .add_enabled(molar, Button::selectable(mole, "Mole %"))
             .clicked()
         {
             s.mole = true;
@@ -763,7 +763,8 @@ impl App {
     }
 }
 impl App {
-    pub fn inspector(&mut self, ctx: &Context) {
+    pub fn inspector(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         if self.floating {
             let mut open = true;
             let title = self
@@ -771,7 +772,7 @@ impl App {
                 .map(|i| format!("Properties   /   {}", self.tag(i)))
                 .unwrap_or_else(|| "Properties".into());
             Window::new(title)
-                .id(Id::new("floating_properties"))
+                .id(Id::unique("floating_properties"))
                 .default_size(vec2(390., 490.))
                 .min_width(285.)
                 .open(&mut open)
@@ -785,10 +786,10 @@ impl App {
                 self.floating = false;
             }
         } else {
-            SidePanel::right("properties")
-                .default_width(285.)
-                .width_range(258.0..=440.)
-                .show(ctx, |ui| {
+            Panel::right("properties")
+                .default_size(285.)
+                .size_range(258.0..=440.)
+                .show(root, |ui| {
                     ui.horizontal(|ui| {
                         ui.strong(RichText::new("Properties").color(BLUE));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

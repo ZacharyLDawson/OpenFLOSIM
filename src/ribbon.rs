@@ -565,10 +565,11 @@ impl App {
             Err(e) => e.to_string(),
         };
     }
-    pub fn toolbar(&mut self, ctx: &Context) {
-        TopBottomPanel::top("ribbon")
+    pub fn toolbar(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
+        Panel::top("ribbon")
             .frame(Frame::new().fill(PALE).inner_margin(6))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 5.;
                     ui.spacing_mut().interact_size.y = 30.;

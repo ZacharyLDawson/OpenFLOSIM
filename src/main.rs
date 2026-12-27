@@ -72,7 +72,9 @@ fn main() -> eframe::Result {
             ] {
                 widgets.corner_radius = CornerRadius::same(2);
             }
-            cc.egui_ctx.set_style(style);
+            cc.egui_ctx.set_global_style(style);
+            cc.egui_ctx
+                .send_viewport_cmd(ViewportCommand::SetTheme(SystemTheme::Light));
             let mut app = App::default();
             if let Some(arg) = std::env::args_os().nth(1) {
                 app.open(arg.into());
@@ -290,12 +292,12 @@ impl App {
             };
         }
     }
-    fn home(&mut self, ctx: &Context) {
-        CentralPanel::default().frame(Frame::new().fill(Color32::WHITE)).show(ctx, |ui| {
+    fn home(&mut self, root: &mut Ui) {
+        CentralPanel::default().frame(Frame::new().fill(Color32::WHITE)).show(root, |ui| {
             let rect = ui.max_rect();
             let offset = (rect.width() - 1030.).max(40.) / 2.;
             ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 6.)), 0., BLUE);
-            ui.allocate_new_ui(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 560.) / 2.).max(20.)))), |ui| {
+            ui.scope_builder(UiBuilder::new().max_rect(rect.shrink2(vec2(offset, ((rect.height() - 560.) / 2.).max(20.)))), |ui| {
                 ui.label(RichText::new("OpenFLOSIM").size(36.).strong().color(INK));
                 ui.label(RichText::new(concat!("Chemical process simulator    /    v",env!("CARGO_PKG_VERSION"))).size(17.).color(TEAL));
                 ui.add_space(24.);
@@ -304,7 +306,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(264.);
- ScrollArea::vertical().max_height((ui.ctx().screen_rect().height()-180.).min(545.)).show(ui,|ui|{
+ ScrollArea::vertical().max_height((ui.ctx().content_rect().height()-180.).min(545.)).show(ui,|ui|{
                         for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge","Example   /   Membrane solids","Example   /   Tank dynamics","Example   /   Humid air recycle","Example   /   Hydrocarbon flash"].iter().enumerate() {
                             if ui
                                 .add_sized(
@@ -496,10 +498,10 @@ impl App {
         }
         self.drag = None;
     }
-    fn left(&mut self, ctx: &Context) {
+    fn left(&mut self, root: &mut Ui) {
         let expanded = self.advanced || self.view == 2;
         let width = if expanded { 237. } else { 195. };
-        SidePanel::left("tree").exact_width(width).show(ctx, |ui| {
+        Panel::left("tree").exact_size(width).show(root, |ui| {
             heading(ui, "Equipment");
             let kinds = [
                 Kind::Feed,
@@ -638,7 +640,7 @@ impl App {
                                 if ui
                                     .add_sized(
                                         [ui.available_width(), 25.],
-                                        SelectableLabel::new(self.selected == Some(item), t),
+                                        Button::selectable(self.selected == Some(item), t),
                                     )
                                     .clicked()
                                 {
@@ -653,8 +655,8 @@ impl App {
             });
         });
     }
-    fn bottom(&mut self, ctx: &Context) {
-        TopBottomPanel::bottom("status").show(ctx, |ui| {
+    fn bottom(&mut self, root: &mut Ui) {
+        Panel::bottom("status").show(root, |ui| {
             ui.horizontal(|ui| {
                 let (t, c) = if self.r.failed() {
                     ("Check errors", RED)
@@ -678,7 +680,7 @@ impl App {
                 });
             });
         });
-        TopBottomPanel::bottom("alarms").resizable(true).default_height(147.).min_height(88.).max_height(ctx.screen_rect().height()*0.48).show(ctx, |ui| {
+        Panel::bottom("alarms").resizable(true).default_size(147.).min_size(88.).max_size(root.ctx().content_rect().height()*0.48).show(root, |ui| {
             ui.set_min_height(ui.available_height());
             ui.horizontal(|ui| {
                 if ui.selectable_label(!self.workbook && !self.past,format!("Results & messages  ({})",self.r.issues.len())).clicked(){self.past=false;self.workbook=false;}
@@ -776,10 +778,11 @@ impl App {
             });
         });
     }
-    fn canvas(&mut self, ctx: &Context) {
+    fn canvas(&mut self, root: &mut Ui) {
+        let ctx = &root.ctx().clone();
         CentralPanel::default()
             .frame(Frame::new().fill(Color32::WHITE))
-            .show(ctx, |ui| {
+            .show(root, |ui| {
                 let (rect, resp) =
                     ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
                 let painter = ui.painter_at(rect);
@@ -1138,9 +1141,10 @@ impl App {
     }
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+        let ctx = &root.ctx().clone();
         if !self.active {
-            self.home(ctx);
+            self.home(root);
             return;
         }
         if ctx.input(|i| i.viewport().close_requested()) && self.dirty {
@@ -1150,11 +1154,11 @@ impl eframe::App for App {
         if self.pending.is_some() {
             let mut proceed = !self.dirty;
             if self.dirty {
-                CentralPanel::default().show(ctx, |ui| {
+                CentralPanel::default().show(root, |ui| {
                     let d = diagram(&self.p, &self.r, self.view, !self.hide_values);
                     d.paint(ui.painter(), ui.max_rect().min + self.origin, self.z);
                 });
-                Modal::new(Id::new("unsaved")).show(ctx, |ui| {
+                Modal::new(Id::unique("unsaved")).show(ctx, |ui| {
                     ui.heading("Save changes to the flowsheet?");
                     ui.horizontal(|ui| {
                         if button(ui, "Save", BLUE) {
@@ -1198,7 +1202,7 @@ impl eframe::App for App {
         let previous_settings = self.settings();
 
         self.restored = false;
-        if !ctx.wants_keyboard_input() {
+        if !ctx.egui_wants_keyboard_input() {
             if ctx.input_mut(|i| {
                 i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z)
                     || i.consume_key(Modifiers::CTRL, Key::Y)
@@ -1209,7 +1213,7 @@ impl eframe::App for App {
             }
         }
         let old_mode = self.advanced;
-        self.toolbar(ctx);
+        self.toolbar(root);
         if self.advanced != old_mode {
             self.fit = true;
             let _ = write_file(
@@ -1232,7 +1236,7 @@ impl eframe::App for App {
             ctx.request_repaint();
             return;
         }
-        if !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Delete)) {
+        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Delete)) {
             if let Some(i) = self.ribbon.active_note.take() {
                 self.p.notes.remove(i);
                 self.drag = None;
@@ -1240,10 +1244,10 @@ impl eframe::App for App {
                 self.remove();
             }
         }
-        self.bottom(ctx);
-        self.left(ctx);
-        self.inspector(ctx);
-        self.canvas(ctx);
+        self.bottom(root);
+        self.left(root);
+        self.inspector(root);
+        self.canvas(root);
         self.fluid_data(ctx);
         self.dynamics.show(ctx, &self.p, &self.r);
         self.studies.show(ctx, &mut self.p, &self.r, self.advanced);
