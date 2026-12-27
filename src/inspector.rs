@@ -48,6 +48,39 @@ fn pipe(ui: &mut Ui, p: &mut Pipe) {
 fn equipment(ui: &mut Ui, u: &mut Unit) {
     let spec = &mut u.spec;
     let kind = u.kind;
+    if matches!(kind, Kind::Column | Kind::Separator) {
+        let mut on = spec.product.is_some();
+        if ui
+            .checkbox(&mut on, "Specify purity and recovery")
+            .changed()
+        {
+            spec.product = on.then_some(ProductSpec::default());
+        }
+        if let Some(rule) = &mut spec.product {
+            ComboBox::from_label("Key component")
+                .selected_text(FLUIDS[rule.component.min(3)])
+                .show_ui(ui, |ui| {
+                    for (i, name) in FLUIDS.iter().enumerate() {
+                        ui.selectable_value(&mut rule.component, i, *name);
+                    }
+                });
+            ui.label("Overhead purity by mass");
+            ui.add(
+                DragValue::new(&mut rule.purity)
+                    .speed(0.1)
+                    .suffix(" wt %")
+                    .range(0.001..=100.),
+            );
+            ui.label("Share of feed component to bottoms");
+            ui.add(
+                DragValue::new(&mut rule.bottoms)
+                    .speed(0.1)
+                    .suffix(" %")
+                    .range(0.0..=99.999),
+            );
+            return;
+        }
+    }
     match kind {
         Kind::Feed | Kind::Pump | Kind::Valve | Kind::Filter => {
             ui.label(match kind {
@@ -189,7 +222,7 @@ fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &m
                 .desired_width(220.),
         );
     }
-    for k in 0..3 {
+    for k in 0..4 {
         if feed && !FLUIDS[k].to_lowercase().contains(&search.to_lowercase()) {
             continue;
         }
@@ -206,8 +239,13 @@ fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &m
                     )
                     .changed()
                 {
-                    let rest: f64 = (0..3).filter(|j| *j != k).map(|j| fractions[j]).sum();
-                    let other = if k == 1 { 2 } else { 1 };
+                    let rest: f64 = (0..4).filter(|j| *j != k).map(|j| fractions[j]).sum();
+                    let other = match k {
+                        0 => 3,
+                        3 => 0,
+                        1 => 2,
+                        _ => 1,
+                    };
                     for (j, x) in fractions.iter_mut().enumerate() {
                         *x = if j == k {
                             value / 100.
@@ -226,7 +264,7 @@ fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &m
                     };
                 }
                 if ui.small_button("Pure").clicked() {
-                    s.mix = [0.; 3];
+                    s.mix = [0.; 4];
                     s.mix[k] = 1.;
                 }
             } else {
@@ -332,7 +370,12 @@ impl App {
                         Item::Unit(i) => {
                             let u = &mut self.p.units[i];
                             let kind = u.kind;
-                            heading(ui,&kind.label());equipment(ui,u);
+                            heading(ui,&kind.label());
+                            if !self.p.mass_only || !matches!(kind,Kind::Feed|Kind::Outlet|Kind::Pump|Kind::Valve|Kind::Filter){equipment(ui,u);}
+                            if let Some(saved)=&u.detached{
+                                ui.label("Disconnected • retained composition");
+                                for (k,w) in saved.mix.iter().enumerate(){if *w>0.{ui.label(format!("{} {:.3} mass %",FLUIDS[k],100.*w));}}
+                            }
                             if self.view == 1 {
                                 ui.label("Block group");
                                 ui.add(TextEdit::singleline(&mut u.block).char_limit(24).hint_text("Shared group name"));
@@ -379,13 +422,13 @@ impl App {
                     };
                     heading(ui, &format!("Stream   /   {}", s.tag));
                     field(ui, "Flow", &mut s.mass, state.mass, &mut s.hourly,None, ["kg/s", "kg/h"], 3600., 0.);
-                    field(ui, "Temperature", &mut s.temp, state.temp, &mut s.fahrenheit,Some(&mut s.kelvin), ["°C", "°F"], 1.8, 32.);
-                    if let Some(kpa)=state.pressure{
+                    if !self.p.mass_only{field(ui, "Temperature", &mut s.temp, state.temp, &mut s.fahrenheit,Some(&mut s.kelvin), ["°C", "°F"], 1.8, 32.);}
+                    if !self.p.mass_only{if let Some(kpa)=state.pressure{
                         ui.colored_label(TEAL,format!("Delivery   {kpa:.3} kPa abs"));
                         ui.label(format!("Pipe Δp   {:.3} kPa   •   {:.3} m/s",state.loss,state.velocity));
                         if state.shaft>0.{ui.label(format!("Shaft power   {:.4} kW",state.shaft));}
                     }
-                    ui.checkbox(&mut s.pin, "Pin results to flowsheet");
+                    }ui.checkbox(&mut s.pin, "Pin results to flowsheet");
                     if self.view == 2 {
                         heading(ui, "P&ID symbols");
                         ui.label("Valve tag");
@@ -420,8 +463,10 @@ impl App {
         heading(ui, "Steady-state balance");
         ui.label("Total mass in = total mass out");
         ui.label("Component flow = flow × mass fraction");
-        ui.label("Enthalpy flow = mass flow × Cp × temperature");
-        ui.label("Enthalpy in + heat duty = enthalpy out");
+        if !self.p.mass_only {
+            ui.label("Enthalpy flow = mass flow × Cp × temperature");
+            ui.label("Enthalpy in + heat duty = enthalpy out");
+        }
         if self.r.failed() || self.r.states.is_empty() {
             ui.weak("Run a connected flowsheet to see values.");
             return;
@@ -441,11 +486,15 @@ impl App {
             );
             let m = x.mass.unwrap();
             let w = x.mix.unwrap();
-            ui.label(format!("{m:.5} kg/s"));
+            ui.label(flow(&self.p.streams[j], m));
             sum += sign * m;
-            for k in 0..3 {
+            for k in 0..4 {
                 if w[k] > 0. {
-                    ui.label(format!("{}   {:.5} kg/s", FLUIDS[k], m * w[k]));
+                    ui.label(format!(
+                        "{}   {}",
+                        FLUIDS[k],
+                        flow(&self.p.streams[j], m * w[k])
+                    ));
                 }
             }
             if let Some(q) = x.heat() {
@@ -456,7 +505,9 @@ impl App {
                     x.temp.unwrap()
                 ));
             } else {
-                ui.weak("Temperature unknown");
+                if !self.p.mass_only {
+                    ui.weak("Temperature unknown");
+                }
             }
         }
         if let Some(j) = out.filter(|_| !ins.is_empty()) {
@@ -468,7 +519,28 @@ impl App {
                     top + bottom
                 ));
                 ui.label(format!("Mass error {sum:.3e} kg/s"));
-                if self.p.units[i].kind == Kind::Column {
+                if let Some(rule) = self.p.units[i].spec.product {
+                    let feed = self.r.states[ins[0]];
+                    let key = feed.mass.unwrap() * feed.mix.unwrap()[rule.component];
+                    let unit = &self.p.streams[ins[0]];
+                    ui.label(format!(
+                        "{} fed = {}",
+                        FLUIDS[rule.component],
+                        flow(unit, key)
+                    ));
+                    ui.label(format!(
+                        "To bottoms = {} × {}% = {}",
+                        flow(unit, key),
+                        rule.bottoms,
+                        flow(unit, key * rule.bottoms / 100.)
+                    ));
+                    ui.label(format!(
+                        "Total overhead = {} / {}% = {}",
+                        flow(unit, key * (1. - rule.bottoms / 100.)),
+                        rule.purity,
+                        flow(unit, top)
+                    ));
+                } else if self.p.units[i].kind == Kind::Column {
                     ui.label("Fenske shortcut. Top recovery odds for benzene divided by toluene recovery odds = relative volatility raised to the ideal stage count.");
                 }
                 return;

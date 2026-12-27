@@ -40,10 +40,10 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
             || a.roughness >= a.diameter
             || a.rise.abs() > a.length
         {
-            r.issue(vec![Item::Stream(j)],"Check pipe dimensions. Length must cover elevation and roughness must be smaller than bore.",false);
+            r.issue(vec![Item::Stream(j)],"Check pipe dimensions. Length must cover elevation and roughness must be smaller than bore.",true);
         }
     }
-    if r.failed() {
+    if !r.issues.is_empty() {
         return;
     }
     for (i, u) in p.units.iter().enumerate() {
@@ -151,7 +151,12 @@ pub fn calculate(p: &Project, r: &mut Solution) {
                 || inlet <= 0.
                 || !x.shaft.is_finite()
             {
-                r.issue(vec![Item::Stream(j),Item::Unit(s.from)],"Invalid absolute pressure or pump input. Check bore, flow, elevation and pressure settings.",false);
+                x.pressure = None;
+                x.shaft = 0.;
+                x.velocity = 0.;
+                x.loss = 0.;
+                r.issue(vec![Item::Stream(j),Item::Unit(s.from)],"Invalid absolute pressure or pump input. Check bore, flow, elevation and pressure settings. Mass and thermal results remain available.",true);
+                return;
             }
             progress = true;
         }
@@ -163,6 +168,15 @@ pub fn calculate(p: &Project, r: &mut Solution) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pressure_warning_keeps_balance() {
+        let mut p = Project::example();
+        p.streams[0].pipe.diameter = 2.;
+        let r = solve(&p);
+        assert!(!r.failed() && !r.issues.is_empty());
+        assert_eq!(r.states[2].mass, Some(3.));
+        assert!(r.balance.is_some());
+    }
     #[test]
     fn pressure_inverse_and_pump_work() {
         let mut p = Project::default();
@@ -195,7 +209,7 @@ mod tests {
             p.connect(0, Some(1), [0.; 2]);
             p.connect(1, Some(2), [0.; 2]);
             p.connect(1, Some(3), [0.; 2]);
-            p.streams[0].mix = [0., 0.4, 0.6];
+            p.streams[0].mix = [0., 0.4, 0.6, 0.];
             p.streams[0].mass = Some(1.);
             p.streams[0].temp = Some(25.);
             let r = solve(&p);

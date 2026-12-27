@@ -6,16 +6,51 @@ pub const METRES: [f64; 5] = [1., 0.001, 0.01, 0.3048, 0.0254];
 fn pipe_units() -> [usize; 4] {
     [0, 1, 1, 0]
 }
-pub const FLUIDS: [&str; 3] = ["Water", "Benzene", "Toluene"];
+pub const FLUIDS: [&str; 4] = ["Water", "Benzene", "Toluene", "Methanol"];
 // NIST Chemistry WebBook, condensed phase data at 298.15 K.
 // https://webbook.nist.gov/cgi/cbook.cgi?ID=C7732185&Mask=2
 // https://webbook.nist.gov/cgi/cbook.cgi?ID=C71432&Mask=2
 // https://webbook.nist.gov/cgi/cbook.cgi?ID=C108883&Mask=2
-pub const MW: [f64; 3] = [18.0153, 78.1118, 92.1384];
-pub const CP: [f64; 3] = [4.18, 135.69 / MW[1], 157.09 / MW[2]];
-pub type Mix = [f64; 3];
+pub const MW: Mix = [18.0153, 78.1118, 92.1384, 32.0419];
+pub const CP: Mix = [4.18, 135.69 / MW[1], 157.09 / MW[2], 80.24 / MW[3]];
+pub type Mix = [f64; 4];
+// Three-component files predate the addition of methanol.
+macro_rules! mix_reader {
+    ($name:ident,$default:expr) => {
+        fn $name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Mix, D::Error> {
+            let mut values = Vec::<f64>::deserialize(d)?;
+            if values.len() == 3 {
+                values.push($default);
+            }
+            values
+                .try_into()
+                .map_err(|_| serde::de::Error::custom("Invalid fluid vector"))
+        }
+    };
+}
+mix_reader!(composition, 0.);
+mix_reader!(recoveries, 0.5);
+mix_reader!(capacities, CP[3]);
+mix_reader!(densities, 787.);
+mix_reader!(viscosities, 0.54);
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct ProductSpec {
+    pub component: usize,
+    pub purity: f64,
+    pub bottoms: f64,
+}
+impl Default for ProductSpec {
+    fn default() -> Self {
+        Self {
+            component: 3,
+            purity: 92.,
+            bottoms: 5.,
+        }
+    }
+}
+
 pub fn capacity(w: Mix) -> f64 {
-    (0..3).map(|i| w[i] * CP[i]).sum()
+    (0..4).map(|i| w[i] * CP[i]).sum()
 }
 pub fn convert(w: Mix, to_moles: bool) -> Mix {
     let a: Mix = std::array::from_fn(|i| if to_moles { w[i] / MW[i] } else { w[i] * MW[i] });
@@ -83,6 +118,8 @@ pub type Point = [f32; 2];
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Unit {
     #[serde(default)]
+    pub detached: Option<Stream>,
+    #[serde(default)]
     pub spec: Spec,
     #[serde(default)]
     pub block: String,
@@ -130,6 +167,7 @@ pub struct Stream {
     pub bend: [Option<f32>; 3],
     pub mass: Option<f64>,
     pub temp: Option<f64>,
+    #[serde(deserialize_with = "composition")]
     pub mix: Mix,
     pub pipe: Pipe,
     pub pin: bool,
@@ -139,8 +177,11 @@ pub struct Stream {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Spec {
+    #[serde(default)]
+    pub product: Option<ProductSpec>,
     pub pressure: f64,
     pub efficiency: f64,
+    #[serde(deserialize_with = "recoveries")]
     pub recovery: Mix,
     pub volatility: f64,
     pub stages: u32,
@@ -149,9 +190,10 @@ pub struct Spec {
 impl Default for Spec {
     fn default() -> Self {
         Self {
+            product: None,
             pressure: 150.,
             efficiency: 0.75,
-            recovery: [0.5, 0.90, 0.1],
+            recovery: [0.5, 0.90, 0.1, 0.5],
             volatility: 2.4,
             stages: 6,
             target: None,
@@ -160,28 +202,31 @@ impl Default for Spec {
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Data {
+    #[serde(deserialize_with = "capacities")]
     pub cp: Mix,
+    #[serde(deserialize_with = "densities")]
     pub rho: Mix,
+    #[serde(deserialize_with = "viscosities")]
     pub mu: Mix,
 }
 impl Default for Data {
     fn default() -> Self {
         Self {
             cp: CP,
-            rho: [997., 874., 862.],
-            mu: [0.89, 0.60, 0.56],
+            rho: [997., 874., 862., 787.],
+            mu: [0.89, 0.60, 0.56, 0.54],
         }
     }
 }
 impl Data {
     pub fn density(self, w: Mix) -> f64 {
-        1. / (0..3).map(|k| w[k] / self.rho[k]).sum::<f64>()
+        1. / (0..4).map(|k| w[k] / self.rho[k]).sum::<f64>()
     }
     pub fn viscosity(self, w: Mix) -> f64 {
-        (0..3).map(|k| w[k] * self.mu[k]).sum::<f64>() / 1000.
+        (0..4).map(|k| w[k] * self.mu[k]).sum::<f64>() / 1000.
     }
     pub fn cp(self, w: Mix) -> f64 {
-        (0..3).map(|k| w[k] * self.cp[k]).sum()
+        (0..4).map(|k| w[k] * self.cp[k]).sum()
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -193,6 +238,8 @@ pub struct Note {
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default)]
+    pub mass_only: bool,
     #[serde(default)]
     pub data: Data,
     #[serde(default)]
@@ -212,6 +259,7 @@ impl Project {
             number += 1;
         };
         self.units.push(Unit {
+            detached: None,
             spec: Spec {
                 pressure: match kind {
                     Kind::Valve => 10.,
@@ -249,14 +297,49 @@ impl Project {
             bend: [None; 3],
             mass: None,
             temp: None,
-            mix: [1., 0., 0.],
+            mix: [1., 0., 0., 0.],
             pipe: self.defaults,
             pin: false,
             hourly: false,
             fahrenheit: false,
             mole: false,
         });
-        self.streams.len() - 1
+        let j = self.streams.len() - 1;
+        if self.units[from].kind == Kind::Feed {
+            if let Some(saved) = self.units[from].detached.take() {
+                let s = &mut self.streams[j];
+                let name = std::mem::take(&mut s.tag);
+                *s = Stream {
+                    from,
+                    to,
+                    tag: name,
+                    end: [p; 3],
+                    bend: [None; 3],
+                    lower: false,
+                    ..saved
+                };
+            }
+        }
+        self.restore_product(j);
+        j
+    }
+    pub fn restore_product(&mut self, j: usize) {
+        let s = &mut self.streams[j];
+        if let Some(i) = s.to {
+            if self.units[i].kind == Kind::Outlet {
+                if let Some(saved) = self.units[i].detached.take() {
+                    if self.units[s.from].kind != Kind::Feed {
+                        s.mix = saved.mix;
+                        s.hourly = saved.hourly;
+                        s.mole = saved.mole;
+                        s.mass = saved.mass;
+                        s.temp = saved.temp;
+                        s.kelvin = saved.kelvin;
+                        s.fahrenheit = saved.fahrenheit;
+                    }
+                }
+            }
+        }
     }
     pub fn pump_example() -> Self {
         let mut p = Self::default();
@@ -277,6 +360,18 @@ impl Project {
         p.streams[2].pin = true;
         p
     }
+    pub fn worksheet() -> Self {
+        let mut p = Self::column_example();
+        p.units[1].spec.product = Some(ProductSpec::default());
+        p.streams[0].mix = [0.60, 0., 0., 0.40];
+        p.streams[0].mass = Some(1500. / 3600.);
+        for s in &mut p.streams {
+            s.hourly = true;
+            s.temp = None;
+        }
+        p.mass_only = true;
+        p
+    }
     pub fn column_example() -> Self {
         let mut p = Self::default();
         for (k, point) in [
@@ -290,7 +385,7 @@ impl Project {
         p.connect(0, Some(1), [0.; 2]);
         p.connect(1, Some(2), [0.; 2]);
         p.connect(1, Some(3), [0.; 2]);
-        p.streams[0].mix = [0., 0.4, 0.6];
+        p.streams[0].mix = [0., 0.4, 0.6, 0.];
         p.streams[0].mass = Some(1.);
         p.streams[0].temp = Some(25.);
         p.units[2].tag = "Distillate".into();
@@ -486,7 +581,9 @@ pub fn solve(p: &Project) -> Solution {
     if r.failed() {
         return r;
     }
-    hydraulics::specify_flows(p, &mut r);
+    if !p.mass_only {
+        hydraulics::specify_flows(p, &mut r);
+    }
     if r.failed() {
         return r;
     }
@@ -515,6 +612,9 @@ pub fn solve(p: &Project) -> Solution {
             // Two unknown flows can be determined together from total mass and
             // sensible enthalpy when the composition and temperatures are known.
             if let [(a, sa), (b, sb)] = missing[..] {
+                if p.mass_only {
+                    continue;
+                }
                 let h = |j: usize| Some(p.data.cp(r.states[j].mix?) * r.states[j].temp?);
                 let known = ins
                     .iter()
@@ -566,10 +666,36 @@ pub fn solve(p: &Project) -> Solution {
             let u = &p.units[i];
             let mut recovery = u.spec.recovery;
             if u.kind == Kind::Splitter {
-                recovery = [recovery[0]; 3];
+                recovery = [recovery[0]; 4];
             }
-            if u.kind == Kind::Column {
+            if let Some(spec) = u.spec.product {
+                let k = spec.component;
+                if k >= 4
+                    || !(0.0..100.).contains(&spec.bottoms)
+                    || !(spec.purity > 0. && spec.purity <= 100.)
+                    || w[k] <= 0.
+                    || w[k] >= 1.
+                    || w.iter().filter(|x| **x > 0.).count() != 2
+                {
+                    r.issue(
+                        vec![Unit(i)],
+                        "Select a component in a two-component feed and enter valid percentages.",
+                        false,
+                    );
+                    return r;
+                }
+                let top_key = w[k] * (1. - spec.bottoms / 100.);
+                let top_total = top_key / (spec.purity / 100.);
+                let other = (top_total - top_key) / (1. - w[k]);
+                if top_total >= 1. || other > 1. {
+                    r.issue(vec![Unit(i)],"Requested overhead needs more material than the feed supplies. Check purity and recovery.",false);
+                    return r;
+                }
+                recovery = [other; 4];
+                recovery[k] = 1. - spec.bottoms / 100.;
+            } else if u.kind == Kind::Column {
                 if w[0] > 0.
+                    || w[3] > 0.
                     || w[1] <= 0.
                     || w[2] <= 0.
                     || u.spec.volatility <= 1.
@@ -586,7 +712,7 @@ pub fn solve(p: &Project) -> Solution {
                 let factor = u.spec.volatility.powi(u.spec.stages as i32);
                 recovery[2] = recovery[1] / (recovery[1] + factor * (1. - recovery[1]));
             }
-            let fraction = (0..3).map(|k| recovery[k] * w[k]).sum::<f64>();
+            let fraction = (0..4).map(|k| recovery[k] * w[k]).sum::<f64>();
             if !(0. < fraction && fraction < 1.)
                 || recovery.iter().any(|x| !(0.0..=1.0).contains(x))
             {
@@ -672,7 +798,15 @@ pub fn solve(p: &Project) -> Solution {
     for x in &mut r.states {
         x.cp = p.data.cp(x.mix.unwrap());
     }
-    hydraulics::calculate(p, &mut r);
+    if p.mass_only {
+        for x in &mut r.states {
+            x.temp = None;
+        }
+        return r;
+    }
+    if !r.issues.iter().any(|i| i.warning) {
+        hydraulics::calculate(p, &mut r);
+    }
     if r.failed() {
         return r;
     }
@@ -733,7 +867,7 @@ pub fn solve(p: &Project) -> Solution {
         }
     }
     let mut balance = [0.; 3];
-    let mut components = [0.; 3];
+    let mut components = [0.; 4];
     for (j, s) in p.streams.iter().enumerate() {
         let x = r.states[j];
         let w = x.mix.unwrap();
@@ -752,7 +886,13 @@ pub fn solve(p: &Project) -> Solution {
             );
             continue;
         };
-        let range = if w[0] > 0. { 1.0..=95.0 } else { 10.0..=70.0 };
+        let range = if w[3] > 0. {
+            10.0..=55.0
+        } else if w[0] > 0. {
+            1.0..=95.0
+        } else {
+            10.0..=70.0
+        };
         if !range.contains(&t) {
             r.issue(
                 vec![Stream(j)],
@@ -765,13 +905,13 @@ pub fn solve(p: &Project) -> Solution {
         let m = sign as f64 * x.mass.unwrap();
         balance[0] += m;
         balance[1] += sign as f64 * x.heat().unwrap();
-        for k in 0..3 {
+        for k in 0..4 {
             components[k] += w[k] * m;
         }
     }
     balance[1] += equations.iter().map(|e| e.3).sum::<f64>();
     balance[2] = components.into_iter().map(f64::abs).fold(0., f64::max);
-    if r.issues.is_empty() {
+    if !r.failed() && r.states.iter().all(|x| x.temp.is_some()) {
         r.balance = Some(balance);
     }
     r
@@ -798,7 +938,7 @@ mod tests {
         p.streams[0].temp = None;
         let partial = solve(&p);
         assert!(!partial.failed() && partial.balance.is_none());
-        p.streams[0].mix = [0.5, 0.5, 0.];
+        p.streams[0].mix = [0.5, 0.5, 0., 0.];
         assert!(solve(&p).failed());
     }
     #[test]
@@ -831,6 +971,19 @@ mod tests {
         assert!(close(r.states[1].temp.unwrap(), 80.));
     }
     #[test]
+    fn worksheet_balance() {
+        let mut p = Project::worksheet();
+        let r = solve(&p);
+        assert!(!r.failed());
+        let bottom = r.states[2];
+        let m = bottom.mass.unwrap() * 3600.;
+        assert!(close(r.states[1].mass.unwrap() * 3600., 570. / 0.92));
+        assert!(close(m * bottom.mix.unwrap()[3], 30.));
+        assert!(close(m * bottom.mix.unwrap()[0], 850.4347826086956));
+        p.units[1].spec.product.as_mut().unwrap().purity = 20.;
+        assert!(solve(&p).failed());
+    }
+    #[test]
     fn simultaneous_mixer_balance() {
         let mut p = Project::example();
         p.streams[0].mass = None;
@@ -855,12 +1008,12 @@ mod tests {
     }
     #[test]
     fn composition_and_energy() {
-        let w = [0., 0.4, 0.6];
+        let w = [0., 0.4, 0.6, 0.];
         let x = convert(w, true);
         assert!(close(convert(x, false)[1], 0.4));
         let mut p = Project::example();
-        p.streams[0].mix = [0., 1., 0.];
-        p.streams[1].mix = [0., 0., 1.];
+        p.streams[0].mix = [0., 1., 0., 0.];
+        p.streams[1].mix = [0., 0., 1., 0.];
         p.streams[1].temp = Some(60.);
         let r = solve(&p);
         assert!(r.balance.unwrap().iter().all(|v| v.abs() < 1e-8));

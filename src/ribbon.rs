@@ -122,7 +122,7 @@ fn group(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
             ui.set_min_height(30.);
             body(ui);
         });
-        ui.label(RichText::new(title).size(11.).strong().color(BLUE));
+        ui.label(RichText::new(title).size(14.).strong().color(BLUE));
     });
     ui.separator();
 }
@@ -191,7 +191,9 @@ impl App {
         });
     }
     fn review(&mut self, ui: &mut Ui) {
-        let ready = !self.r.failed() && !self.r.states.is_empty();
+        let ready = !self.r.failed()
+            && !self.r.states.is_empty()
+            && self.r.states.iter().all(|x| x.pressure.is_some());
         match self.ribbon.tab {
             3 => {
                 group(ui, "Summaries", |ui| {
@@ -271,12 +273,14 @@ impl App {
                 group(ui, "Electricity • assumed ideal motor", |ui| {
                     ui.add(
                         DragValue::new(&mut self.ribbon.price)
+                            .prefix("Rate  ")
                             .speed(0.01)
                             .suffix(" $/kWh")
                             .range(0.0..=1e5),
                     );
                     ui.add(
                         DragValue::new(&mut self.ribbon.hours)
+                            .prefix("Operating time  ")
                             .suffix(" h/year")
                             .range(0.0..=8760.),
                     );
@@ -302,18 +306,21 @@ impl App {
                     |ui| {
                         ui.add(
                             DragValue::new(&mut self.ribbon.volume)
+                                .prefix("Initial volume  ")
                                 .speed(0.1)
                                 .suffix(" m³")
                                 .range(0.0..=1e6),
                         );
                         ui.add(
                             DragValue::new(&mut self.ribbon.discharge)
+                                .prefix("Outflow  ")
                                 .speed(0.1)
                                 .suffix(" kg/s")
                                 .range(0.0..=1e6),
                         );
                         ui.add(
                             DragValue::new(&mut self.ribbon.duration)
+                                .prefix("Elapsed time  ")
                                 .suffix(" s")
                                 .range(0.0..=1e8),
                         );
@@ -401,21 +408,23 @@ impl App {
         else {
             return;
         };
-        let mut text=String::from("Stream,kg/s,deg C,kPa abs,m/s,Pipe drop kPa,Shaft kW,Water mass fraction,Benzene mass fraction,Toluene mass fraction\n");
+        let mut text=String::from("Stream,kg/s,deg C,kPa abs,m/s,Pipe drop kPa,Shaft kW,Water mass fraction,Benzene mass fraction,Toluene mass fraction,Methanol mass fraction\n");
         for (s, x) in self.p.streams.iter().zip(&self.r.states) {
             let mut tag = s.tag.replace('"', "\"\"");
             if tag.trim_start().starts_with(['=', '+', '-', '@']) {
                 tag.insert(0, '\'');
             }
             let temp = x.temp.map(|t| t.to_string()).unwrap_or_default();
-            let [a, b, c] = x.mix.unwrap();
+            let [a, b, c, d] = x.mix.unwrap();
             text.push_str(&format!(
-                "\"{tag}\",{},{temp},{},{},{},{},{a},{b},{c}\n",
+                "\"{tag}\",{},{temp},{},{},{},{},{a},{b},{c},{d}\n",
                 x.mass.unwrap(),
-                x.pressure.unwrap_or_default(),
-                x.velocity,
-                x.loss,
-                x.shaft
+                x.pressure.map(|v| v.to_string()).unwrap_or_default(),
+                x.pressure
+                    .map(|_| x.velocity.to_string())
+                    .unwrap_or_default(),
+                x.pressure.map(|_| x.loss.to_string()).unwrap_or_default(),
+                x.pressure.map(|_| x.shaft.to_string()).unwrap_or_default()
             ));
         }
         self.notice = match write_file(&path, text.as_bytes()) {
@@ -455,6 +464,10 @@ impl App {
                     {
                         self.running = false;
                     }
+                    ui.checkbox(&mut self.p.mass_only, "Mass balance only")
+                        .on_hover_text(
+                            "Solve component flows without pressure or temperature inputs",
+                        );
                     ui.strong(format!(
                         "{}{}     /     Steady state",
                         self.title(),
@@ -547,6 +560,7 @@ impl App {
                                 group(ui, "Annotations", |ui| {
                                     if tool(ui, "Add note").clicked() {
                                         self.place = None;
+                                        self.wire = None;
                                         self.ribbon.placing_note = true;
                                         self.notice =
                                             "Click on the drawing to place a note.".into();
@@ -599,6 +613,7 @@ impl App {
                                     }
                                     ui.add(
                                         DragValue::new(&mut self.threshold)
+                                            .prefix("Tolerance  ")
                                             .range(1.0..=50.)
                                             .suffix(" px"),
                                     );

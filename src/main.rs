@@ -48,7 +48,23 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(|cc| {
+            if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/segoeui.ttf") {
+                let mut fonts = FontDefinitions::default();
+                fonts
+                    .font_data
+                    .insert("Segoe UI".into(), FontData::from_owned(bytes).into());
+                fonts
+                    .families
+                    .get_mut(&FontFamily::Proportional)
+                    .unwrap()
+                    .insert(0, "Segoe UI".into());
+                cc.egui_ctx.set_fonts(fonts);
+            }
             let mut style = Style::default();
+            for key in [TextStyle::Body, TextStyle::Button, TextStyle::Monospace] {
+                style.text_styles.get_mut(&key).unwrap().size = 15.;
+            }
+            style.text_styles.get_mut(&TextStyle::Small).unwrap().size = 13.;
             style.visuals = Visuals::light();
             style.visuals.override_text_color = Some(INK);
             style.visuals.panel_fill = Color32::from_rgb(248, 250, 252);
@@ -87,6 +103,7 @@ struct App {
     selected: Option<Item>,
     place: Option<Kind>,
     drag: Option<Drag>,
+    wire: Option<Drag>,
     view: usize,
     fluids: bool,
     grid: bool,
@@ -272,7 +289,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(251.);
-                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation"].iter().enumerate() {
+                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol"].iter().enumerate() {
                             if ui
                                 .add_sized(
                                     [251., 39.],
@@ -288,7 +305,7 @@ impl App {
                                         }
                                     }
                                     _ => {
-                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),_=>Project::example()}, None);
+                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),_=>Project::example()}, None);
                                         self.selected = Some(Item::Unit(if i==2{2}else{1}));
                                         self.run(true);
                                     }
@@ -345,6 +362,14 @@ impl App {
         self.past = false;
         self.notice.clear();
         let next = solve(&self.p);
+        // Retain the last solved composition even if an edit later opens the graph.
+        for (s, x) in self.p.streams.iter_mut().zip(&next.states) {
+            if self.p.units[s.from].kind != Kind::Feed {
+                if let Some(w) = x.mix {
+                    s.mix = w;
+                }
+            }
+        }
         for issue in &self.r.issues {
             if !next
                 .issues
@@ -375,6 +400,35 @@ impl App {
         self.place = None;
     }
     fn remove(&mut self) {
+        if let Some(item) = self.selected {
+            let result = if self.r.states.is_empty() {
+                solve(&self.p)
+            } else {
+                std::mem::take(&mut self.r)
+            };
+            for (j, s) in self.p.streams.iter().enumerate() {
+                if item != Item::Stream(j)
+                    && item != Item::Unit(s.from)
+                    && s.to.map(Item::Unit) != Some(item)
+                {
+                    continue;
+                }
+                if self.p.units[s.from].kind == Kind::Feed {
+                    self.p.units[s.from].detached = Some(s.clone());
+                }
+                if let Some(dest) = s.to.filter(|i| self.p.units[*i].kind == Kind::Outlet) {
+                    let mut saved = s.clone();
+                    if let Some(w) = result.states.get(j).and_then(|x| x.mix) {
+                        saved.mix = w;
+                    }
+                    self.p.units[dest].detached = Some(saved);
+                }
+            }
+        }
+        self.r = Solution::default();
+        self.focus = None;
+        self.wire = None;
+        self.editing = false;
         match self.selected.take() {
             Some(Item::Stream(j)) => {
                 self.p.streams.remove(j);
@@ -434,6 +488,7 @@ impl App {
                             INK,
                         );
                         if resp.clicked() {
+                            self.wire = None;
                             self.ribbon.placing_note = false;
                             self.place = if self.place == Some(k) { None } else { Some(k) };
                         }
@@ -460,12 +515,24 @@ impl App {
                                 } else {
                                     Item::Stream(j)
                                 };
-                                let mut t = RichText::new(self.tag(item));
+                                let name = self.tag(item);
+                                let label = if name.trim().is_empty() {
+                                    match item {
+                                        Item::Unit(i) => self.p.units[i].kind.label(),
+                                        Item::Stream(i) => format!("Stream {}", i + 1),
+                                    }
+                                } else {
+                                    name
+                                };
+                                let mut t = RichText::new(label);
                                 if self.r.issues.iter().any(|m| m.targets.contains(&item)) {
                                     t = t.color(RED);
                                 }
                                 if ui
-                                    .selectable_label(self.selected == Some(item), t)
+                                    .add_sized(
+                                        [ui.available_width(), 25.],
+                                        SelectableLabel::new(self.selected == Some(item), t),
+                                    )
                                     .clicked()
                                 {
                                     self.select(item);
@@ -495,12 +562,12 @@ impl App {
                 };
                 ui.colored_label(c, RichText::new(t).strong());
                 ui.separator();
-                ui.label(if !self.notice.is_empty() {
+                ui.label(if self.wire.is_some(){"Click an inlet or empty space to finish the pipe. Esc cancels.".into()}else if !self.notice.is_empty() {
                     self.notice.clone()
                 } else if let Some(k) = self.place {
                     format!("Click to place {k:?}   •   Esc cancels")
                 } else {
-                    "Drag an outlet to connect   •   Wheel to zoom   •   Drag canvas to pan   •   Del to remove".into()
+                    "Click or drag an outlet to connect   •   Wheel to zoom   •   Drag canvas to pan   •   Del to remove".into()
                 });
             });
         });
@@ -525,7 +592,8 @@ impl App {
                 if !self.r.failed() && !self.r.states.is_empty(){
                     let mut focus=None;
                     Grid::new("results").striped(true).spacing(vec2(17.,2.)).show(ui,|ui|{
-                        for t in ["Stream","Destination","Mass flow","Temperature","Pressure","Enthalpy flow","Velocity","Composition by mass"]{
+                        let headers:&[&str]=if self.p.mass_only{&["Stream","Destination","Total flow","Component flows","Composition by mass"]}else{&["Stream","Destination","Mass flow","Temperature","Pressure","Enthalpy flow","Velocity","Composition by mass"]};
+                        for &t in headers{
                             ui.strong(t);
                         }
                         ui.end_row();
@@ -536,12 +604,16 @@ impl App {
                             if ui.link(&s.tag).clicked(){focus=Some(Item::Stream(j));}
                             ui.label(&self.p.units[dest].tag);
                             ui.colored_label(TEAL,x.mass.map(|m|flow(s,m)).unwrap_or_default());
+                            if self.p.mass_only{
+                                let w=x.mix.unwrap();
+                                ui.label((0..4).filter(|k|w[*k]>0.).map(|k|format!("{} {}",FLUIDS[k],flow(s,w[k]*x.mass.unwrap()))).collect::<Vec<_>>().join(" / "));
+                            }else{
                             ui.colored_label(TEAL,x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"Unknown".into()));
                             ui.label(x.pressure.map(|p|format!("{p:.2} kPa abs")).unwrap_or_default());
                             ui.label(x.heat().map(|q|format!("{q:.2} kW")).unwrap_or_default());
-                            ui.label(format!("{:.2} m/s",x.velocity));
+                            ui.label(if x.pressure.is_some(){format!("{:.2} m/s",x.velocity)}else{"Unavailable".into()});}
                             if let Some(w)=x.mix{
-                                ui.label((0..3).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",FLUIDS[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
+                                ui.label((0..4).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",FLUIDS[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
                             }
                             ui.end_row();
                         }
@@ -556,7 +628,7 @@ impl App {
                             self.stamp
                         ),
                     );
-                } else if self.r.issues.is_empty() {
+                } else if self.r.issues.is_empty() && self.r.states.is_empty() {
                     ui.weak("Check the flowsheet or run the steady-state solver.");
                 }
                 let mut jump = None;
@@ -793,7 +865,14 @@ impl App {
                         ctx.set_cursor_icon(CursorIcon::PointingHand);
                     }
                 }
-                if resp.clicked() {
+                let finish_click = resp.clicked() && self.wire.is_some();
+                if resp.clicked() && !finish_click {
+                    if matches!(drag, Drag::Connect(..) | Drag::Loose(_))
+                        && self.place.is_none()
+                        && !self.ribbon.placing_note
+                    {
+                        self.wire = Some(drag);
+                    }
                     self.ribbon.active_note = None;
                     if self.ribbon.placing_note {
                         self.ribbon.placing_note = false;
@@ -818,11 +897,13 @@ impl App {
                     }
                 }
                 if resp.secondary_clicked() {
+                    self.wire = None;
                     self.place = None;
                     self.drag = None;
                 }
                 if resp.is_pointer_button_down_on()
                     && ui.input(|i| i.pointer.primary_pressed())
+                    && self.wire.is_none()
                     && self.place.is_none()
                     && !self.ribbon.placing_note
                 {
@@ -831,8 +912,11 @@ impl App {
                         self.select(item);
                     }
                 }
-                if resp.dragged() || resp.drag_stopped() {
-                    match self.drag {
+                if self.wire.is_some() {
+                    ctx.set_cursor_icon(CursorIcon::Crosshair);
+                }
+                if resp.dragged() || resp.drag_stopped() || self.wire.is_some() {
+                    match self.wire.or(self.drag) {
                         Some(Drag::Note(i, diff)) => self.p.notes[i].pos = snap(p + diff).into(),
                         Some(Drag::Pan) => self.origin += resp.drag_delta(),
                         Some(Drag::Move(i, diff)) => {
@@ -841,7 +925,7 @@ impl App {
                         }
                         Some(Drag::Bend(j)) => self.p.streams[j].bend[v] = Some(snap(p).x),
                         Some(Drag::Loose(_) | Drag::Connect(..)) => {
-                            let (i, loose, lower) = match self.drag.unwrap() {
+                            let (i, loose, lower) = match self.wire.or(self.drag).unwrap() {
                                 Drag::Loose(j) => {
                                     (self.p.streams[j].from, Some(j), self.p.streams[j].lower)
                                 }
@@ -853,11 +937,13 @@ impl App {
                                 vec![a, pos2(cursor.x, a.y), cursor],
                                 Stroke::new(2_f32, BLUE),
                             ));
-                            if resp.drag_stopped() {
+                            if resp.drag_stopped() || finish_click {
+                                self.wire = None;
                                 let end = snap(p);
                                 let to = inlet.filter(|j| *j != i);
                                 let j = if let Some(j) = loose {
                                     self.p.streams[j].to = to;
+                                    self.p.restore_product(j);
                                     self.p.streams[j].end[v] = end.into();
                                     j
                                 } else {
@@ -892,6 +978,9 @@ impl App {
             dst.push(serde_json::to_vec(&self.p).unwrap());
             self.p = serde_json::from_slice(&data).unwrap();
             self.restored = true;
+            self.wire = None;
+            self.editing = false;
+            self.place = None;
             self.ribbon.active_note = None;
             self.focus = None;
             self.selected = None;
@@ -951,6 +1040,7 @@ impl eframe::App for App {
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.wire = None;
             self.ribbon.placing_note = false;
             self.notice.clear();
             self.place = None;
@@ -962,6 +1052,16 @@ impl eframe::App for App {
         let previous_settings = self.settings();
         let before = serde_json::to_vec(&self.p).unwrap();
         self.restored = false;
+        if !ctx.wants_keyboard_input() {
+            if ctx.input_mut(|i| {
+                i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::Z)
+                    || i.consume_key(Modifiers::CTRL, Key::Y)
+            }) {
+                self.restore(true);
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Z)) {
+                self.restore(false);
+            }
+        }
         self.toolbar(ctx);
         let settings = self.settings();
         if previous_settings != settings {
@@ -1013,6 +1113,24 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn delete_and_reconnect() {
+        let mut app = App::default();
+        app.start(Project::worksheet(), None);
+        app.run(true);
+        let old = app.r.states[1].mix.unwrap();
+        app.undo.push(serde_json::to_vec(&app.p).unwrap());
+        app.select(Item::Unit(1));
+        app.remove();
+        assert_eq!(app.p.units[1].detached.as_ref().unwrap().mix, old);
+        assert!(app.r.states.is_empty());
+        app.restore(false);
+        assert_eq!(app.r.states[1].mix.unwrap(), old);
+        app.restore(true);
+        let col = app.p.add(Kind::Column, [0.; 2]);
+        app.p.connect(0, Some(col), [0.; 2]);
+        assert_eq!(app.p.streams[0].mix, [0.6, 0., 0., 0.4]);
+    }
     #[test]
     fn project_round_trip_and_export() {
         let mut project = Project::example();
