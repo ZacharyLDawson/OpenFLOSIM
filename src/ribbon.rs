@@ -1,0 +1,634 @@
+use super::*;
+const TABS: [&str; 11] = [
+    "File",
+    "Home",
+    "Flowsheet",
+    "Analysis",
+    "Safety",
+    "Economics",
+    "Dynamics",
+    "Equation Oriented",
+    "View",
+    "Customize",
+    "Resources",
+];
+pub struct Ribbon {
+    pub tab: usize,
+    pub clipboard: Option<Unit>,
+    pub placing_note: bool,
+    pub active_note: Option<usize>,
+    pub price: f64,
+    pub hours: f64,
+    pub limit: f64,
+    pub speed: f64,
+    pub volume: f64,
+    pub discharge: f64,
+    pub duration: f64,
+    pub help: bool,
+}
+impl Default for Ribbon {
+    fn default() -> Self {
+        Self {
+            tab: 1,
+            clipboard: None,
+            placing_note: false,
+            active_note: None,
+            price: 0.15,
+            hours: 8000.,
+            limit: 300.,
+            speed: 3.,
+            volume: 1.,
+            discharge: 0.5,
+            duration: 60.,
+            help: false,
+        }
+    }
+}
+fn tool(ui: &mut Ui, title: &str) -> Response {
+    let text = RichText::new(format!("      {title}"));
+    let response = ui.add(Button::new(text).min_size(vec2(0., 29.)));
+    let p = ui.painter();
+    let origin = response.rect.left_center() + vec2(12., 0.);
+    let at = |x, y| origin + vec2(x, y);
+    let outline = Stroke::new(1.3_f32, BLUE);
+    let line = |a, b| {
+        p.line_segment([a, b], outline);
+    };
+    let sheet = |color| {
+        p.rect(
+            Rect::from_min_max(at(-6., -8.), at(6., 8.)),
+            1.,
+            Color32::WHITE,
+            Stroke::new(1.3_f32, color),
+            StrokeKind::Inside,
+        );
+    };
+    match title {
+        "Check" => {
+            p.circle_filled(origin, 8., TEAL);
+            p.add(Shape::line(
+                vec![at(-4., 0.), at(-1., 3.), at(5., -4.)],
+                Stroke::new(2_f32, Color32::WHITE),
+            ));
+        }
+        "Calculations" => {
+            sheet(BLUE);
+            for x in [-3., 1.] {
+                for y in [0., 4.] {
+                    p.rect_filled(Rect::from_min_size(at(x, y), Vec2::splat(2.)), 0., TEAL);
+                }
+            }
+            line(at(-3., -4.), at(3., -4.));
+        }
+        "Workbook" | "Export CSV" => {
+            sheet(TEAL);
+            for y in [-4., 0., 4.] {
+                line(at(-5., y), at(5., y));
+            }
+            line(at(-1., -7.), at(-1., 7.));
+        }
+        "Export PDF" | "Drawing PDF" => {
+            sheet(RED);
+            p.rect_filled(Rect::from_min_max(at(-7., 0.), at(7., 5.)), 1., RED);
+        }
+        "Fit" => {
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    p.add(Shape::line(
+                        vec![at(3. * x, 7. * y), at(7. * x, 7. * y), at(7. * x, 3. * y)],
+                        outline,
+                    ));
+                }
+            }
+        }
+        "Fluid data" => {
+            p.circle_filled(at(-3., -3.), 4., BLUE);
+            p.circle_filled(at(4., 0.), 3., TEAL);
+            p.circle_filled(at(-1., 5.), 3., TEAL);
+        }
+        _ => {
+            sheet(BLUE);
+            for y in [-4., 0., 4.] {
+                line(at(-3., y), at(3., y));
+            }
+        }
+    }
+    response
+}
+fn group(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4., 3.);
+        ui.horizontal(|ui| {
+            ui.set_min_height(30.);
+            body(ui);
+        });
+        ui.label(RichText::new(title).size(11.).strong().color(BLUE));
+    });
+    ui.separator();
+}
+impl App {
+    fn view_switch(&mut self, ui: &mut Ui) {
+        group(ui, "Drawing", |ui| {
+            for (v, t) in VIEWS.iter().enumerate() {
+                if ui.selectable_label(self.view == v, *t).clicked() {
+                    self.view = v;
+                    self.fit = true;
+                    self.ribbon.active_note = None;
+                    self.ribbon.placing_note = false;
+                }
+            }
+        });
+    }
+    fn view_options(&mut self, ui: &mut Ui) {
+        group(ui, "Alignment", |ui| {
+            ui.checkbox(&mut self.grid, "Grid");
+            ui.checkbox(&mut self.snap_grid, "Snap grid");
+            ui.checkbox(&mut self.scale, "Scale");
+        });
+        group(ui, "Display", |ui| {
+            ui.toggle_value(&mut self.hide_values, "Hide values");
+            if tool(ui, "Fit").clicked() {
+                self.fit = true;
+            }
+            ui.label(format!("{:.0}%", self.z * 100.));
+        });
+    }
+    fn clipboard(&mut self, ui: &mut Ui) {
+        group(ui, "Clipboard • equipment", |ui| {
+            let selection = if let Some(Item::Unit(i)) = self.selected {
+                Some(i)
+            } else {
+                None
+            };
+            for t in ["Cut", "Copy"] {
+                if ui
+                    .add_enabled(selection.is_some(), Button::new(t))
+                    .clicked()
+                {
+                    self.ribbon.clipboard = Some(self.p.units[selection.unwrap()].clone());
+                    if t == "Cut" {
+                        self.remove();
+                        self.r = Solution::default();
+                    }
+                }
+            }
+            if ui
+                .add_enabled(self.ribbon.clipboard.is_some(), Button::new("Paste"))
+                .clicked()
+            {
+                let mut unit = self.ribbon.clipboard.clone().unwrap();
+                for a in &mut unit.pos {
+                    a[0] += 65.;
+                    a[1] += 84.;
+                }
+                let id = self.p.add(unit.kind, unit.pos[0]);
+                unit.tag = self.p.units[id].tag.clone();
+                self.p.units[id] = unit.clone();
+                self.ribbon.clipboard = Some(unit);
+                self.select(Item::Unit(id));
+                self.fit = true;
+            }
+        });
+    }
+    fn review(&mut self, ui: &mut Ui) {
+        let ready = !self.r.failed() && !self.r.states.is_empty();
+        match self.ribbon.tab {
+            3 => {
+                group(ui, "Summaries", |ui| {
+                    if tool(ui, "Workbook").clicked() {
+                        self.workbook = true;
+                        self.past = false;
+                    }
+                    if ui.button("Balances").clicked() {
+                        self.workbook = false;
+                        self.past = false;
+                    }
+                    if tool(ui, "Export CSV").clicked() {
+                        self.csv();
+                    }
+                });
+                group(ui, "Model analysis", |ui| {
+                    let q = self
+                        .p
+                        .units
+                        .iter()
+                        .filter(|u| u.kind == Kind::HeatExchanger)
+                        .map(|u| u.duty)
+                        .sum::<f64>();
+                    ui.label(format!(
+                        "{} units   •   {} streams   •   Net heat duty {q:.2} kW",
+                        self.p.units.len(),
+                        self.p.streams.len()
+                    ));
+                });
+            }
+            4 => {
+                group(ui, "Review limits • user-defined", |ui| {
+                    ui.add(
+                        DragValue::new(&mut self.ribbon.limit)
+                            .prefix("Pressure  ")
+                            .suffix(" kPa abs")
+                            .range(0.0..=1e6),
+                    );
+                    ui.add(
+                        DragValue::new(&mut self.ribbon.speed)
+                            .prefix("Velocity  ")
+                            .suffix(" m/s")
+                            .speed(0.1)
+                            .range(0.0..=1e5),
+                    );
+                });
+                if ready {
+                    let flags: Vec<_> = self
+                        .r
+                        .states
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, x)| {
+                            x.pressure.unwrap_or_default() > self.ribbon.limit
+                                || x.velocity > self.ribbon.speed
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    group(ui, "Stream delivery limits • click to locate", |ui| {
+                        if flags.is_empty() {
+                            ui.label("No exceedances");
+                        }
+                        for j in flags {
+                            if ui
+                                .button(RichText::new(&self.p.streams[j].tag).color(RED))
+                                .clicked()
+                            {
+                                self.locate(Item::Stream(j));
+                            }
+                        }
+                    });
+                } else {
+                    ui.label("Run a valid flowsheet to compare delivery values.");
+                }
+            }
+            5 => {
+                group(ui, "Electricity • assumed ideal motor", |ui| {
+                    ui.add(
+                        DragValue::new(&mut self.ribbon.price)
+                            .speed(0.01)
+                            .suffix(" $/kWh")
+                            .range(0.0..=1e5),
+                    );
+                    ui.add(
+                        DragValue::new(&mut self.ribbon.hours)
+                            .suffix(" h/year")
+                            .range(0.0..=8760.),
+                    );
+                });
+                if ready {
+                    let power = self.r.states.iter().map(|x| x.shaft).sum::<f64>();
+                    group(ui, "Annual pumping cost", |ui| {
+                        ui.strong(format!(
+                            "{power:.3} kW × {:.0} h × {:.3} $/kWh = ${:.2}",
+                            self.ribbon.hours,
+                            self.ribbon.price,
+                            power * self.ribbon.price * self.ribbon.hours
+                        ));
+                    });
+                } else {
+                    ui.label("Run a pump circuit to estimate annual cost.");
+                }
+            }
+            6 => {
+                group(
+                    ui,
+                    "Tank inventory • initial volume, draw, elapsed time",
+                    |ui| {
+                        ui.add(
+                            DragValue::new(&mut self.ribbon.volume)
+                                .speed(0.1)
+                                .suffix(" m³")
+                                .range(0.0..=1e6),
+                        );
+                        ui.add(
+                            DragValue::new(&mut self.ribbon.discharge)
+                                .speed(0.1)
+                                .suffix(" kg/s")
+                                .range(0.0..=1e6),
+                        );
+                        ui.add(
+                            DragValue::new(&mut self.ribbon.duration)
+                                .suffix(" s")
+                                .range(0.0..=1e8),
+                        );
+                    },
+                );
+                let tank = match self.selected {
+                    Some(Item::Unit(i)) if self.p.units[i].kind == Kind::Tank => Some(i),
+                    _ => self.p.units.iter().position(|u| u.kind == Kind::Tank),
+                };
+                let stream = tank.and_then(|i| self.p.output(i)).filter(|_| ready);
+                if let Some(j) = stream {
+                    let x = self.r.states[j];
+                    let net = x.mass.unwrap() - self.ribbon.discharge;
+                    let v = self.ribbon.volume
+                        + net * self.ribbon.duration / self.p.data.density(x.mix.unwrap());
+                    group(
+                        ui,
+                        "Constant-density projection • independent of steady state",
+                        |ui| {
+                            ui.label(format!(
+                                "{}   {net:+.3} kg/s   •   {:.4} m³",
+                                self.p.units[tank.unwrap()].tag,
+                                v.max(0.)
+                            ));
+                            if v < 0. {
+                                ui.colored_label(RED, "Tank depleted");
+                            }
+                        },
+                    );
+                } else {
+                    ui.label("Run a flowsheet with a tank to project its inventory.");
+                }
+            }
+            7 => {
+                group(ui, "Equation specifications", |ui| {
+                    if ui.button("Show calculation").clicked() {
+                        self.calc = true;
+                    }
+                    if ui.button("Solve balances").clicked() {
+                        self.run(false);
+                    }
+                });
+                group(
+                    ui,
+                    "Selected stream • clear a specification to solve for it",
+                    |ui| {
+                        if let Some(Item::Stream(j)) = self.selected {
+                            let s = &mut self.p.streams[j];
+                            if ui
+                                .add_enabled(s.mass.is_some(), Button::new("Free flow"))
+                                .clicked()
+                            {
+                                s.mass = None;
+                            }
+                            if ui
+                                .add_enabled(s.temp.is_some(), Button::new("Free temperature"))
+                                .clicked()
+                            {
+                                s.temp = None;
+                            }
+                        } else {
+                            ui.label("Select a stream on the drawing.");
+                        }
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+    pub fn locate(&mut self, item: Item) {
+        self.select(item);
+        if !self.no_focus {
+            self.focus = Some(item);
+        }
+    }
+    fn csv(&mut self) {
+        if self.r.failed() || self.r.states.is_empty() {
+            self.notice = "Run the model before exporting results.".into();
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("CSV", &["csv"])
+            .set_file_name("streams.csv")
+            .save_file()
+        else {
+            return;
+        };
+        let mut text=String::from("Stream,kg/s,deg C,kPa abs,m/s,Pipe drop kPa,Shaft kW,Water mass fraction,Benzene mass fraction,Toluene mass fraction\n");
+        for (s, x) in self.p.streams.iter().zip(&self.r.states) {
+            let mut tag = s.tag.replace('"', "\"\"");
+            if tag.trim_start().starts_with(['=', '+', '-', '@']) {
+                tag.insert(0, '\'');
+            }
+            let temp = x.temp.map(|t| t.to_string()).unwrap_or_default();
+            let [a, b, c] = x.mix.unwrap();
+            text.push_str(&format!(
+                "\"{tag}\",{},{temp},{},{},{},{},{a},{b},{c}\n",
+                x.mass.unwrap(),
+                x.pressure.unwrap_or_default(),
+                x.velocity,
+                x.loss,
+                x.shaft
+            ));
+        }
+        self.notice = match write_file(&path, text.as_bytes()) {
+            Ok(()) => "Workbook exported".into(),
+            Err(e) => e.to_string(),
+        };
+    }
+    pub fn toolbar(&mut self, ctx: &Context) {
+        TopBottomPanel::top("ribbon")
+            .frame(Frame::new().fill(PALE).inner_margin(6))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("OpenFLOSIM").size(17.).strong().color(BLUE));
+                    ui.separator();
+                    if ui.button("Save").clicked() {
+                        self.save(false);
+                    }
+                    if ui
+                        .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
+                        .clicked()
+                    {
+                        self.restore(false);
+                    }
+                    if ui
+                        .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
+                        .clicked()
+                    {
+                        self.restore(true);
+                    }
+                    ui.separator();
+                    if button(ui, "▶ Run", TEAL) {
+                        self.run(true);
+                    }
+                    if ui
+                        .add_enabled(self.running, Button::new("■ Stop"))
+                        .clicked()
+                    {
+                        self.running = false;
+                    }
+                    ui.strong(format!(
+                        "{}{}     /     Steady state",
+                        self.title(),
+                        if self.dirty { " *" } else { "" }
+                    ));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.;
+                    for (i, t) in TABS.iter().enumerate() {
+                        let selected = i == self.ribbon.tab;
+                        let fill = if i == 0 {
+                            BLUE
+                        } else if selected {
+                            Color32::WHITE
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        if ui
+                            .add(
+                                Button::new(RichText::new(*t).color(if i == 0 {
+                                    Color32::WHITE
+                                } else {
+                                    INK
+                                }))
+                                .fill(fill)
+                                .stroke(if selected {
+                                    Stroke::new(1_f32, LINE)
+                                } else {
+                                    Stroke::NONE
+                                }),
+                            )
+                            .clicked()
+                        {
+                            self.ribbon.tab = i;
+                        }
+                    }
+                });
+                ui.separator();
+                ScrollArea::horizontal().id_salt("groups").show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.set_min_height(49.);
+                        match self.ribbon.tab {
+                            0 => {
+                                group(ui, "Project", |ui| {
+                                    if ui.button("New / Open…").clicked() {
+                                        self.pending = Some(Action::Home);
+                                    }
+                                    if ui.button("Save as…").clicked() {
+                                        self.save(true);
+                                    }
+                                });
+                                group(ui, "Export", |ui| {
+                                    if tool(ui, "Drawing PDF").clicked() {
+                                        self.export();
+                                    }
+                                    if ui.button("Stream CSV").clicked() {
+                                        self.csv();
+                                    }
+                                });
+                            }
+                            1 => {
+                                self.clipboard(ui);
+                                group(ui, "Solver", |ui| {
+                                    if tool(ui, "Check").clicked() {
+                                        self.run(false);
+                                    }
+                                    if tool(ui, "Calculations").clicked() {
+                                        self.calc = true;
+                                    }
+                                });
+                                group(ui, "Summaries", |ui| {
+                                    if tool(ui, "Workbook").clicked() {
+                                        self.workbook = !self.workbook;
+                                        self.past = false;
+                                    }
+                                    if tool(ui, "Export PDF").clicked() {
+                                        self.export();
+                                    }
+                                });
+                                self.view_switch(ui);
+                                group(ui, "View", |ui| {
+                                    ui.checkbox(&mut self.grid, "Grid");
+                                    if tool(ui, "Fit").clicked() {
+                                        self.fit = true;
+                                    }
+                                });
+                            }
+                            2 => {
+                                self.view_switch(ui);
+                                group(ui, "Annotations", |ui| {
+                                    if tool(ui, "Add note").clicked() {
+                                        self.place = None;
+                                        self.ribbon.placing_note = true;
+                                        self.notice =
+                                            "Click on the drawing to place a note.".into();
+                                    }
+                                    if ui.button("Pipe defaults").clicked() {
+                                        self.selected = None;
+                                        self.ribbon.active_note = None;
+                                    }
+                                });
+                                group(ui, "Level alignment", |ui| {
+                                    if ui.button("Level selected pipe").clicked() {
+                                        if let Some(Item::Stream(j)) = self.selected {
+                                            let points = route(&self.p, j, self.view);
+                                            if let Some(i) = self.p.streams[j].to {
+                                                self.p.units[i].pos[self.view][1] +=
+                                                    points[0].y - points.last().unwrap().y;
+                                            } else {
+                                                self.p.streams[j].end[self.view][1] = points[0].y;
+                                            }
+                                        } else {
+                                            self.notice = "Select a pipe first.".into();
+                                        }
+                                    }
+                                    ui.label("Alt bypasses snap");
+                                });
+                            }
+                            8 => {
+                                self.view_switch(ui);
+                                self.view_options(ui);
+                            }
+                            9 => {
+                                group(ui, "Project", |ui| {
+                                    if tool(ui, "Fluid data").clicked() {
+                                        self.fluids = true;
+                                    }
+                                });
+                                group(ui, "Navigation", |ui| {
+                                    let mut on = !self.no_focus;
+                                    if ui.checkbox(&mut on, "Focus tree selection").changed() {
+                                        self.no_focus = !on;
+                                    }
+                                });
+                                group(ui, "Connections", |ui| {
+                                    let mut on = !self.no_level;
+                                    if ui.checkbox(&mut on, "Auto level").changed() {
+                                        self.no_level = !on;
+                                    }
+                                    if self.threshold == 0. {
+                                        self.threshold = 12.;
+                                    }
+                                    ui.add(
+                                        DragValue::new(&mut self.threshold)
+                                            .range(1.0..=50.)
+                                            .suffix(" px"),
+                                    );
+                                });
+                            }
+                            10 => {
+                                group(ui, "Reference", |ui| {
+                                    if ui.button("Model guide").clicked() {
+                                        self.ribbon.help = true;
+                                    }
+                                    ui.hyperlink_to(
+                                        "GitHub",
+                                        "https://github.com/ZacharyLDawson/OpenFLOSIM",
+                                    );
+                                    ui.hyperlink_to(
+                                        "Property data",
+                                        "https://webbook.nist.gov/chemistry/",
+                                    );
+                                });
+                            }
+                            _ => self.review(ui),
+                        }
+                    });
+                });
+            });
+        Window::new("Model guide").open(&mut self.ribbon.help).show(ctx,|ui|{
+            ui.label("Place units, then drag a blue outlet to a green inlet. Leave unknown values unspecified. Run updates after edits.");
+            ui.label("Supply pressure is absolute. Pipe loss uses Darcy–Weisbach and elevation. Mixing throttles to the lowest inlet pressure. Back pressure solves a single series path.");
+            ui.label("Heat exchangers use a specified net duty. Pump power is separate from sensible enthalpy. Column recoveries use the Fenske total-reflux separation factor. No vapor or utility loads are calculated.");
+            ui.label("The plot scale counts grid cells. Use pipe details for physical dimensions and elevation. Select Flowsheet to add notes.");
+        });
+    }
+}

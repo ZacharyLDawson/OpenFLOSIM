@@ -301,7 +301,15 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         };
         let state = r.states.get(j).copied().unwrap_or_default();
         let title = if v == 2 {
-            format!("{}  /  {} mm", s.tag, s.pipe.diameter)
+            let k = s.pipe.units[1].min(4);
+            let diameter = s.pipe.diameter / 1000. / METRES[k];
+            let bore = format!("{diameter:.5}");
+            format!(
+                "{}  /  {} {}",
+                s.tag,
+                bore.trim_end_matches('0').trim_end_matches('.'),
+                LENGTH_UNITS[k]
+            )
         } else {
             s.tag.clone()
         };
@@ -313,6 +321,15 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         d.text(mid - vec2(0., height), title, 13., INK);
         if v == 2 {
             d.instrumentation(s, mid);
+            if s.pipe.rise != 0. {
+                let k = s.pipe.units[3].min(4);
+                d.text(
+                    mid - vec2(0., height + 17.),
+                    format!("Rise {:+.3} {}", s.pipe.rise / METRES[k], LENGTH_UNITS[k]),
+                    12.,
+                    BLUE,
+                );
+            }
         }
         if v == 0 && !r.failed() {
             let values = [

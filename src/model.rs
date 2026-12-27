@@ -1,6 +1,11 @@
 mod hydraulics;
 use serde::{Deserialize, Serialize};
 
+pub const LENGTH_UNITS: [&str; 5] = ["m", "mm", "cm", "ft", "in"];
+pub const METRES: [f64; 5] = [1., 0.001, 0.01, 0.3048, 0.0254];
+fn pipe_units() -> [usize; 4] {
+    [0, 1, 1, 0]
+}
 pub const FLUIDS: [&str; 3] = ["Water", "Benzene", "Toluene"];
 // NIST Chemistry WebBook, condensed phase data at 298.15 K.
 // https://webbook.nist.gov/cgi/cbook.cgi?ID=C7732185&Mask=2
@@ -88,7 +93,7 @@ pub struct Unit {
 }
 #[derive(Clone, Copy, Serialize, Deserialize)]
 pub struct Pipe {
-    #[serde(default)]
+    #[serde(default = "pipe_units")]
     pub units: [usize; 4],
     pub length: f64,
     pub diameter: f64,
@@ -416,6 +421,9 @@ pub fn solve(p: &Project) -> Solution {
             mix: feed.then_some(s.mix),
             ..State::default()
         });
+        if s.lower && p.units[s.from].kind.products() != 2 {
+            r.issue(vec![Stream(j)], "Check product port.", false);
+        }
         if s.to.is_none() {
             r.issue(vec![Stream(j)], "Drag the open end to an inlet.", false);
         }
@@ -485,7 +493,15 @@ pub fn solve(p: &Project) -> Solution {
     // Alternate inverse flow propagation and forward component balances.
     for _ in 0..=p.streams.len() {
         let mut progress = false;
-        for (_, ins, o, _) in &equations {
+        for (_, ins, o, duty) in &equations {
+            if r.states[*o].mix.is_none() {
+                if let Some(w) = r.states[ins[0]].mix {
+                    if ins.iter().all(|j| r.states[*j].mix == Some(w)) {
+                        r.states[*o].mix = Some(w);
+                        progress = true;
+                    }
+                }
+            }
             let mut delta = 0.;
             let mut missing = vec![];
             for j in ins.iter().chain([o]) {
@@ -494,6 +510,26 @@ pub fn solve(p: &Project) -> Solution {
                     delta += sign * m
                 } else {
                     missing.push((*j, sign))
+                }
+            }
+            // Two unknown flows can be determined together from total mass and
+            // sensible enthalpy when the composition and temperatures are known.
+            if let [(a, sa), (b, sb)] = missing[..] {
+                let h = |j: usize| Some(p.data.cp(r.states[j].mix?) * r.states[j].temp?);
+                let known = ins
+                    .iter()
+                    .chain([o])
+                    .filter(|j| **j != a && **j != b)
+                    .try_fold(*duty, |acc, j| {
+                        Some(acc + if j == o { -1. } else { 1. } * r.states[*j].mass? * h(*j)?)
+                    });
+                if let (Some(ha), Some(hb), Some(q)) = (h(a), h(b), known) {
+                    if !close(ha, hb) {
+                        let ma = (delta * hb - q) / (sa * (ha - hb));
+                        r.states[a].mass = Some(ma);
+                        r.states[b].mass = Some((-delta - sa * ma) / sb);
+                        progress = true;
+                    }
                 }
             }
             if let [(j, sign)] = missing[..] {
@@ -793,6 +829,18 @@ mod tests {
         let r = solve(&p);
         assert_eq!(r.states[1].mass, Some(1.));
         assert!(close(r.states[1].temp.unwrap(), 80.));
+    }
+    #[test]
+    fn simultaneous_mixer_balance() {
+        let mut p = Project::example();
+        p.streams[0].mass = None;
+        p.streams[1].mass = None;
+        p.streams[2].mass = Some(3.);
+        p.streams[2].temp = Some(40.);
+        let r = solve(&p);
+        assert!(!r.failed(), "{r:?}");
+        assert!(close(r.states[0].mass.unwrap(), 2.));
+        assert!(close(r.states[1].mass.unwrap(), 1.));
     }
     #[test]
     fn conflicts_and_missing() {

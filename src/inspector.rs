@@ -2,8 +2,8 @@ use super::*;
 
 fn pipe(ui: &mut Ui, p: &mut Pipe) {
     heading(ui, "Pipe geometry");
-    let units = ["m", "mm", "cm", "ft", "in"];
-    let metres = [1., 0.001, 0.01, 0.3048, 0.0254];
+    let units = LENGTH_UNITS;
+    let metres = METRES;
     for (i, (label, x, base, min)) in [
         ("Length", &mut p.length, 1., 0.),
         ("Bore", &mut p.diameter, 0.001, 0.01),
@@ -284,6 +284,14 @@ impl App {
         SidePanel::right("properties").default_width(285.).width_range(258.0..=400.).show(ctx, |ui| {
             heading(ui, "Properties");
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                if let Some(i)=self.ribbon.active_note{
+                    let n=&mut self.p.notes[i];
+                    heading(ui,"Drawing note");
+                    ui.add(TextEdit::singleline(&mut n.text).char_limit(90));
+                    ui.checkbox(&mut n.leader,"Leader arrow");
+                    if ui.button("Delete note").clicked(){self.ribbon.active_note=None;self.p.notes.remove(i);}
+                    return
+                }
                 let Some(item) = self.selected else {
                     ui.strong("New streams");
                     pipe(ui, &mut self.p.defaults);

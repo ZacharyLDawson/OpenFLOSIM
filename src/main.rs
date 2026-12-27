@@ -2,6 +2,7 @@
 mod drawing;
 mod inspector;
 mod pdf;
+mod ribbon;
 use drawing::*;
 use eframe::egui::*;
 use flowsim::*;
@@ -75,6 +76,8 @@ fn main() -> eframe::Result {
 }
 #[derive(Default)]
 struct App {
+    ribbon: ribbon::Ribbon,
+    restored: bool,
     p: Project,
     r: Solution,
     path: Option<PathBuf>,
@@ -115,6 +118,7 @@ enum Drag {
     Connect(usize, bool),
     Loose(usize),
     Bend(usize),
+    Note(usize, Vec2),
     Pan,
 }
 enum Action {
@@ -172,6 +176,16 @@ impl App {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Untitled".into())
     }
+    fn settings(&self) -> (bool, bool, f32, bool, bool, bool) {
+        (
+            self.no_focus,
+            self.no_level,
+            self.threshold,
+            self.grid,
+            self.snap_grid,
+            self.scale,
+        )
+    }
     fn start(&mut self, p: Project, path: Option<PathBuf>) {
         *self = Self {
             p,
@@ -181,6 +195,19 @@ impl App {
             z: 1.,
             ..Self::default()
         };
+        if let Some(value) = std::fs::read(recent_path().with_file_name("settings.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        {
+            (
+                self.no_focus,
+                self.no_level,
+                self.threshold,
+                self.grid,
+                self.snap_grid,
+                self.scale,
+            ) = value;
+        }
     }
     fn open(&mut self, path: PathBuf) {
         match std::fs::read(&path)
@@ -341,6 +368,8 @@ impl App {
         );
     }
     fn select(&mut self, item: Item) {
+        self.ribbon.active_note = None;
+        self.ribbon.placing_note = false;
         self.selected = Some(item);
         self.calc = false;
         self.place = None;
@@ -368,100 +397,12 @@ impl App {
         }
         self.drag = None;
     }
-    fn toolbar(&mut self, ctx: &Context) {
-        TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("OpenFLOSIM").size(18.).strong().color(BLUE));
-                ui.separator();
-                if ui
-                    .button("File")
-                    .on_hover_text("Start page • New or open a project")
-                    .clicked()
-                {
-                    self.pending = Some(Action::Home);
-                }
-                if ui.button("Save").clicked() {
-                    self.save(false);
-                }
-                if ui.button("Save as…").clicked() {
-                    self.save(true);
-                }
-                if ui.button("Export PDF").clicked() {
-                    self.export();
-                }
-                ui.separator();
-                if ui
-                    .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
-                    .clicked()
-                {
-                    self.restore(false);
-                }
-                if ui
-                    .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
-                    .clicked()
-                {
-                    self.restore(true);
-                }
-                ui.separator();
-                ui.label(
-                    RichText::new(format!(
-                        "{}{}",
-                        self.title(),
-                        if self.dirty { " *" } else { "" }
-                    ))
-                    .strong(),
-                );
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ComboBox::from_id_salt("mode")
-                    .selected_text("Steady state")
-                    .show_ui(ui, |ui| {
-                        ui.label("Steady state");
-                        ui.add_enabled(false, Button::new("Transient"))
-                            .on_disabled_hover_text("Planned for a later version");
-                    });
-                if ui.button("Check").clicked() {
-                    self.run(false);
-                }
-                if button(ui, "▶  Run", TEAL) {
-                    self.run(true);
-                }
-                if ui
-                    .add_enabled(self.running, Button::new("■  Stop"))
-                    .clicked()
-                {
-                    self.running = false;
-                }
-                ui.separator();
-                for (v, t) in VIEWS.iter().enumerate() {
-                    if ui.selectable_label(self.view == v, *t).clicked() {
-                        self.view = v;
-                        self.fit = true;
-                    }
-                }
-                ui.separator();
-                if ui.button("Fluid data").clicked() {
-                    self.fluids = true;
-                }
-                ui.checkbox(&mut self.grid, "Grid");
-                ui.checkbox(&mut self.snap_grid, "Snap grid");
-                ui.checkbox(&mut self.scale, "Scale");
-                ui.toggle_value(&mut self.hide_values, "Hide values");
-                if ui.button("Fit").clicked() {
-                    self.fit = true;
-                }
-                ui.label(format!("{:.0}%", self.z * 100.));
-            });
-            ui.add_space(3.);
-        });
-    }
     fn left(&mut self, ctx: &Context) {
         SidePanel::left("tree").exact_width(195.).show(ctx, |ui| {
             heading(ui, "Equipment");
             ScrollArea::vertical()
                 .id_salt("palette")
-                .max_height((ui.available_height() * 0.51).max(110.))
+                .max_height((ui.available_height() * 0.60).max(110.))
                 .show(ui, |ui| {
                     for k in [
                         Kind::Feed,
@@ -477,14 +418,14 @@ impl App {
                         Kind::Outlet,
                     ] {
                         let (r, resp) =
-                            ui.allocate_exact_size(vec2(ui.available_width(), 33.), Sense::click());
+                            ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::click());
                         if resp.hovered() || self.place == Some(k) {
                             ui.painter()
                                 .rect_filled(r, 2., Color32::from_rgb(213, 232, 248));
                         }
                         let mut icon = Drawing::default();
                         icon.symbol(k, Pos2::ZERO, false, INK);
-                        icon.paint(ui.painter(), r.left_center() + vec2(24., 0.), 0.38);
+                        icon.paint(ui.painter(), r.left_center() + vec2(24., 0.), 0.29);
                         ui.painter().text(
                             r.left_center() + vec2(52., 0.),
                             Align2::LEFT_CENTER,
@@ -493,6 +434,7 @@ impl App {
                             INK,
                         );
                         if resp.clicked() {
+                            self.ribbon.placing_note = false;
                             self.place = if self.place == Some(k) { None } else { Some(k) };
                         }
                     }
@@ -500,6 +442,7 @@ impl App {
             ui.separator();
             if ui.button("Pipe defaults…").clicked() {
                 self.selected = None;
+                self.ribbon.active_note = None;
                 self.place = None;
             }
             heading(ui, "Project");
@@ -568,27 +511,42 @@ impl App {
                 if ui.selectable_label(self.workbook,"Stream workbook").clicked(){self.workbook=true;self.past=false;}
                 if ui.selectable_value(&mut self.past,true,"Resolved").clicked(){self.workbook=false;}
                 ui.separator();
-                ui.weak("Time (UTC)      Severity      Source      Description");
+                if self.r.issues.is_empty(){ui.weak(format!("{} UTC",self.stamp));}
+                else{ui.weak("Time (UTC)      Severity      Source      Description");}
             });
             ui.separator();
-            ScrollArea::vertical().show(ui, |ui| {
+            ScrollArea::both().auto_shrink([false,false]).show(ui, |ui| {
                 if self.past {
                     for msg in self.history.iter().rev() {
                         ui.label(msg);
                     }
                     return;
                 }
-                if !self.r.failed(){
-                    for (j,s) in self.p.streams.iter().enumerate(){
-                        let product=s.to.is_some_and(|i|self.p.units[i].kind==Kind::Outlet);
-                        if !self.workbook && !product {continue}
-                        let Some(x)=self.r.states.get(j) else{continue};
-                        let mass=x.mass.map(|m|flow(s,m)).unwrap_or_else(||"unknown flow".into());
-                        let temp=x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"unknown temperature".into());
-                        let heat=x.heat().map(|q|format!("{q:.2} kW")).unwrap_or_default();
-                        let caption=if product{"Product"}else{"Stream"};
-                        let pressure=x.pressure.map(|p|format!("{p:.2} kPa abs")).unwrap_or_default();ui.colored_label(BLUE,format!("{caption}    {}       {mass}       {temp}       {pressure}      Enthalpy flow   {heat}",s.tag));
-                    }
+                if !self.r.failed() && !self.r.states.is_empty(){
+                    let mut focus=None;
+                    Grid::new("results").striped(true).spacing(vec2(17.,2.)).show(ui,|ui|{
+                        for t in ["Stream","Destination","Mass flow","Temperature","Pressure","Enthalpy flow","Velocity","Composition by mass"]{
+                            ui.strong(t);
+                        }
+                        ui.end_row();
+                        for (j,s) in self.p.streams.iter().enumerate(){
+                            let Some(dest)=s.to else{continue};
+                            if !self.workbook && self.p.units[dest].kind!=Kind::Outlet {continue}
+                            let Some(x)=self.r.states.get(j) else{continue};
+                            if ui.link(&s.tag).clicked(){focus=Some(Item::Stream(j));}
+                            ui.label(&self.p.units[dest].tag);
+                            ui.colored_label(TEAL,x.mass.map(|m|flow(s,m)).unwrap_or_default());
+                            ui.colored_label(TEAL,x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"Unknown".into()));
+                            ui.label(x.pressure.map(|p|format!("{p:.2} kPa abs")).unwrap_or_default());
+                            ui.label(x.heat().map(|q|format!("{q:.2} kW")).unwrap_or_default());
+                            ui.label(format!("{:.2} m/s",x.velocity));
+                            if let Some(w)=x.mix{
+                                ui.label((0..3).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",FLUIDS[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
+                            }
+                            ui.end_row();
+                        }
+                    });
+                    if let Some(item)=focus{self.locate(item);}
                 }
                 if let Some([m, q, w]) = self.r.balance {
                     ui.colored_label(
@@ -613,8 +571,7 @@ impl App {
                     }
                 }
                 if let Some(item) = jump {
-                    self.select(item);
-                    self.fit = true;
+                    self.locate(item);
                 }
             });
         });
@@ -714,7 +671,11 @@ impl App {
                 let tolerance = if self.no_level || ui.input(|i| i.modifiers.alt) {
                     0.
                 } else {
-                    self.threshold.max(12.) / z
+                    if self.threshold == 0. {
+                        12. / z
+                    } else {
+                        self.threshold / z
+                    }
                 };
                 let cursor = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.min);
                 let p = world(cursor);
@@ -803,6 +764,25 @@ impl App {
                         }
                     }
                 }
+                let note = self
+                    .p
+                    .notes
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, n)| {
+                        n.view == v
+                            && Rect::from_center_size(
+                                screen(n.pos.into()),
+                                vec2(n.text.len().max(3) as f32 * 8., 23.) * z,
+                            )
+                            .contains(cursor)
+                    })
+                    .map(|(i, _)| i);
+                if let Some(i) = note {
+                    hit = None;
+                    drag = Drag::Note(i, Pos2::from(self.p.notes[i].pos) - p);
+                }
                 if resp.hovered() {
                     if let Some(k) = self.place {
                         let mut ghost = Drawing::default();
@@ -814,7 +794,21 @@ impl App {
                     }
                 }
                 if resp.clicked() {
-                    if let Some(k) = self.place.take() {
+                    self.ribbon.active_note = None;
+                    if self.ribbon.placing_note {
+                        self.ribbon.placing_note = false;
+                        self.selected = None;
+                        self.ribbon.active_note = Some(self.p.notes.len());
+                        self.p.notes.push(Note {
+                            view: v,
+                            pos: snap(p).into(),
+                            text: "Note".into(),
+                            leader: false,
+                        });
+                    } else if let Some(i) = note {
+                        self.selected = None;
+                        self.ribbon.active_note = Some(i);
+                    } else if let Some(k) = self.place.take() {
                         let i = self.p.add(k, snap(p).into());
                         self.select(Item::Unit(i));
                     } else if let Some(item) = hit {
@@ -830,6 +824,7 @@ impl App {
                 if resp.is_pointer_button_down_on()
                     && ui.input(|i| i.pointer.primary_pressed())
                     && self.place.is_none()
+                    && !self.ribbon.placing_note
                 {
                     self.drag = Some(drag);
                     if let Some(item) = hit {
@@ -838,6 +833,7 @@ impl App {
                 }
                 if resp.dragged() || resp.drag_stopped() {
                     match self.drag {
+                        Some(Drag::Note(i, diff)) => self.p.notes[i].pos = snap(p + diff).into(),
                         Some(Drag::Pan) => self.origin += resp.drag_delta(),
                         Some(Drag::Move(i, diff)) => {
                             self.p.units[i].pos[v] = snap(p + diff).into();
@@ -895,6 +891,9 @@ impl App {
         if let Some(data) = src.pop() {
             dst.push(serde_json::to_vec(&self.p).unwrap());
             self.p = serde_json::from_slice(&data).unwrap();
+            self.restored = true;
+            self.ribbon.active_note = None;
+            self.focus = None;
             self.selected = None;
             self.drag = None;
             self.dirty = true;
@@ -952,16 +951,36 @@ impl eframe::App for App {
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.ribbon.placing_note = false;
+            self.notice.clear();
             self.place = None;
             self.drag = None;
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::S)) {
             self.save(false);
         }
-        self.toolbar(ctx);
+        let previous_settings = self.settings();
         let before = serde_json::to_vec(&self.p).unwrap();
+        self.restored = false;
+        self.toolbar(ctx);
+        let settings = self.settings();
+        if previous_settings != settings {
+            let _ = write_file(
+                &recent_path().with_file_name("settings.json"),
+                &serde_json::to_vec(&settings).unwrap(),
+            );
+        }
+        if self.restored {
+            ctx.request_repaint();
+            return;
+        }
         if !ctx.wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Delete)) {
-            self.remove();
+            if let Some(i) = self.ribbon.active_note.take() {
+                self.p.notes.remove(i);
+                self.drag = None;
+            } else {
+                self.remove();
+            }
         }
         self.bottom(ctx);
         self.left(ctx);
@@ -997,6 +1016,12 @@ mod tests {
     #[test]
     fn project_round_trip_and_export() {
         let mut project = Project::example();
+        project.notes.push(Note {
+            view: 2,
+            pos: [470., 56.],
+            text: "Pressure check".into(),
+            leader: true,
+        });
         project.units[0].block = "Water feeds".into();
         project.units[1].block = "Water feeds".into();
         project.streams[0].valve = "FV-101".into();
@@ -1014,6 +1039,7 @@ mod tests {
             assert!(pdf.starts_with(b"%PDF-"));
             let text = String::from_utf8_lossy(&pdf);
             assert_eq!(text.contains("FV-101"), v == 2);
+            assert_eq!(text.contains("Pressure check"), v == 2);
             assert_eq!(text.contains("Water feeds"), v == 1);
             assert!(pdf.ends_with(b"%%EOF\n"));
             if let Some(folder) = std::env::var_os("OPENFLOSIM_TEST_EXPORT") {
