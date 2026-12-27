@@ -12,6 +12,7 @@ pub struct Panel {
     amounts: Mix,
     mole: bool,
     balance: usize,
+    density: Option<f64>,
 }
 impl Panel {
     pub fn tabs(&mut self, ui: &mut Ui, count: usize) {
@@ -172,7 +173,9 @@ impl Panel {
     fn concentration(&mut self, ui: &mut Ui, p: &mut Project, j: usize) {
         let s = &mut p.streams[j];
         if self.feed != Some(j) {
-            self.amounts = p.data.concentrations(s.mix);
+            let rho = s.density(p.data, s.mix);
+            self.amounts = s.mix.map(|x| x * rho);
+            self.density = s.density;
             self.balance = p.names.iter().position(|n| n == "Water").unwrap_or(0);
             self.feed = Some(j);
         }
@@ -204,9 +207,35 @@ impl Panel {
         });
         ui.weak("Enter component mass per final mixture volume. The balance fluid fills the remaining volume.");
         let (unit, f) = scale(DENSITY, p.display.density);
-        let preview = p.data.from_concentrations(self.amounts, self.balance);
-        if let Some(w) = preview {
-            self.amounts[self.balance] = p.data.concentrations(w)[self.balance];
+        ui.horizontal(|ui| {
+            let mut on = self.density.is_some();
+            if ui.checkbox(&mut on, "Measured mixture density").changed() {
+                self.density = on.then(|| s.density(p.data, s.mix));
+                self.message.clear();
+            }
+            if let Some(rho) = &mut self.density {
+                let mut v = *rho * f;
+                if ui
+                    .add(
+                        DragValue::new(&mut v)
+                            .suffix(format!(" {unit}"))
+                            .speed(0.1 * f)
+                            .range(1e-3 * f..=1e6 * f)
+                            .max_decimals(9),
+                    )
+                    .changed()
+                {
+                    *rho = v / f;
+                    self.message.clear();
+                }
+            }
+        });
+        let preview = p
+            .data
+            .from_concentrations_at(self.amounts, self.balance, self.density);
+        let rho = preview.map(|w| self.density.unwrap_or_else(|| p.data.density(w)));
+        if let Some((w, rho)) = preview.zip(rho) {
+            self.amounts[self.balance] = w[self.balance] * rho;
         }
         ScrollArea::vertical().max_height(260.).show(ui, |ui| {
             Grid::new("concentration").striped(true).show(ui, |ui| {
@@ -248,13 +277,14 @@ impl Panel {
                 }
             });
         });
-        if let Some(w) = p.data.from_concentrations(self.amounts, self.balance) {
+        if let Some((w, rho)) = preview.zip(rho) {
             ui.label(format!(
                 "Mixture density   {}",
-                quantity(DENSITY, p.display.density, p.data.density(w))
+                quantity(DENSITY, p.display.density, rho)
             ));
             if ui.button("Apply to feed").clicked() {
-                s.mix = w;
+                s.apply_mixture(p.data, w, self.density);
+                s.concentration = true;
                 s.mole = false;
                 self.message = format!(
                     "Applied to {} as mass fractions. Property edits preserve those fractions.",
@@ -369,6 +399,7 @@ impl Panel {
                 .clicked()
             {
                 let w = self.amounts.map(|x| x / total);
+                s.concentration = false;
                 s.mix = if self.mole {
                     convert(w, false, p.data.mw)
                 } else {

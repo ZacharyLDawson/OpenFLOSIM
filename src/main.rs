@@ -279,10 +279,10 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(251.);
-                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge"].iter().enumerate() {
+                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge","Example   /   Membrane solids"].iter().enumerate() {
                             if ui
                                 .add_sized(
-                                    [251., 39.],
+                                    [251., 34.],
                                     Button::new(RichText::new(*t).size(15.).color(if i == 0 { Color32::WHITE } else { INK })).fill(if i == 0 { BLUE } else { PALE }),
                                 )
                                 .clicked()
@@ -295,8 +295,9 @@ impl App {
                                         }
                                     }
                                     _ => {
-                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),_=>Project::example()}, None);
+                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),7=>Project::membrane_example(),_=>Project::example()}, None);
                                         self.selected = Some(Item::Unit(if i==2{2}else{1}));
+                                        self.calc = i == 7;
                                         self.run(true);self.snapshot.clone_from(&self.p);
                                     }
                                 }
@@ -605,7 +606,7 @@ impl App {
                             if let Some(w)=x.mix{
                                 ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",self.p.names[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
                             }
-                            if let Some(w)=x.mix{let c=self.p.data.concentrations(w);
+                            if let Some(w)=x.mix{let c=w.map(|v|v*s.density(self.p.data,w));
  ui.label(self.p.names.iter().enumerate().filter(|(k,_)|w[*k]>0.).map(|(k,n)|format!("{n} {}",quantity(DENSITY,self.p.display.density,c[k]))).collect::<Vec<_>>().join(" / "));}
                             ui.end_row();
                         }

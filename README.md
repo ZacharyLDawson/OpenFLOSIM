@@ -13,6 +13,7 @@ Each example opens with the solver running. Change an input to recalculate, or u
 | Water mixer | Combine 2 kg/s at 20 °C with 1 kg/s at 80 °C. The outlet is 3 kg/s at 40 °C. Increase the cold feed to 3 kg/s and the outlet becomes 4 kg/s at 35 °C. |
 | Pump and valve | Change the pump pressure rise, pipe bore or elevation. Watch the flow change against a fixed outlet pressure. |
 | Distillation | Start with 40 mass % benzene and 60 mass % toluene. Compare product compositions as you change the ideal stage count and benzene recovery. |
+| Membrane solids | Feed 1,800 L/h of slurry with 1.5 g/L barium sulphate at 1.1 g/cm³ and concentrate the retentate to 30 wt % solids. The feed holds 2.7 kg/h of solids (mass fraction 0.001364). The retentate is 9 kg/h and the permeate 1,971 kg/h. Press **Run** after opening [the saved file](examples/Barium%20sulphate.ofsim). |
 
 **Results & messages** shows products first. A balance error of zero means the inputs and outputs agree. **Stream workbook** includes internal streams. Drag the upper edge of this panel to resize it. Select equipment and open **Show calculation** to follow the substitutions.
 
@@ -46,6 +47,15 @@ Use Ctrl+Z to undo and Ctrl+Y or Ctrl+Shift+Z to redo. Removing equipment preser
 PFD, BFD and P&ID share equipment positions, pipe bends and endpoints. Notes stay in their own view. Older files use the PFD geometry when opened. Save a copy to retain previous independent layouts. Give related units a common BFD group name. In P&ID, enter stream instrument and valve tags, add a signal line, or use **Flowsheet → Add note**. Drag notes to move them. The inspector controls leader arrows.
 
 **Customize** controls tree navigation, automatic leveling and fluid assumptions. Nearby ports align within 12 screen pixels by default. Hold Alt to bypass snapping. **View** controls the grid, grid snapping and scale bar. Enter physical dimensions and signed elevation in **Pipe details** using the adjacent unit selectors. Moving a symbol changes only the drawing.
+
+## Filtration and membrane solids balances
+
+1. Add the solid under **Components → Custom material**.
+2. On **Components → Mass concentration**, tick **Measured mixture density** if the question gives a slurry density, enter the solid concentration and choose **Apply to feed**. Set the feed flow in mass or volume units.
+3. Connect a **Separator**, tick **Specify retentate / cake solids**, pick the solid and enter the lower-outlet solids in wt %. Leave capture at 100% for a solids-free permeate or filtrate.
+4. Select the separator and open **Show calculation** for the working.
+
+A measured density applies to volume-unit conversions and concentrations on that feed stream. Other streams, pipe pressure drop and pump power use additive component volumes.
 
 ## Recycle, purge and bypass
 

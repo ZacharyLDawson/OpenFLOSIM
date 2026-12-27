@@ -121,11 +121,49 @@ pub fn quantity(table: Scales, i: usize, x: f64) -> String {
     }
 }
 impl Stream {
+    pub fn density(&self, data: Data, w: Mix) -> f64 {
+        self.density.unwrap_or_else(|| data.density(w))
+    }
+    /// `rate_scale` for this stream, honouring a measured density.
+    pub fn rate(&self, i: usize, data: Data, w: Option<Mix>) -> (&'static str, f64) {
+        let (label, f) = rate_scale(i, data, w);
+        match (self.density, w) {
+            (Some(rho), Some(w)) if (MASS.len()..MASS.len() + VOLUME.len()).contains(&i) => {
+                (label, f * data.density(w) / rho)
+            }
+            _ => (label, f),
+        }
+    }
+    /// Change composition and density together. When a measured density is
+    /// involved, a flow entered by volume keeps its volume.
+    pub fn apply_mixture(&mut self, data: Data, w: Mix, density: Option<f64>) {
+        let volume = (MASS.len()..MASS.len() + VOLUME.len()).contains(&self.rate_index());
+        if volume && (self.density.is_some() || density.is_some()) {
+            let ratio = density.unwrap_or_else(|| data.density(w)) / self.density(data, self.mix);
+            self.mass = self.mass.map(|m| m * ratio);
+        }
+        self.mix = w;
+        self.density = density;
+    }
+    /// Returns false if the entered concentrations cannot fit in that density.
+    pub fn set_density(&mut self, data: Data, density: Option<f64>, balance: usize) -> bool {
+        let mut w = self.mix;
+        if self.concentration {
+            let rho = self.density(data, w);
+            let amounts = w.map(|x| x * rho);
+            let Some(next) = data.from_concentrations_at(amounts, balance, density) else {
+                return false;
+            };
+            w = next;
+        }
+        self.apply_mixture(data, w, density);
+        true
+    }
     pub fn rate_index(&self) -> usize {
         self.flow_unit.unwrap_or(self.hourly as usize)
     }
     pub fn total_flow(&self, data: Data, w: Option<Mix>, m: f64) -> String {
-        let (label, f) = rate_scale(self.rate_index(), data, w);
+        let (label, f) = self.rate(self.rate_index(), data, w);
         let v = m * f;
         if v.abs() < 0.001 || v.abs() >= 1e7 {
             format!("{v:.4e} {label}")
