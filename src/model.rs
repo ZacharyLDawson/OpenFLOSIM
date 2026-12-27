@@ -399,6 +399,14 @@ pub fn solve(p: &Project) -> Solution {
     let mut components = [0.; 3];
     for (j, s) in p.streams.iter().enumerate() {
         let x = r.states[j];
+        let w = x.mix.unwrap();
+        if w[0] > 0. && (w[1] > 0. || w[2] > 0.) {
+            r.issue(
+                vec![Stream(j)],
+                "Water and organic phase separation is outside this model.",
+                false,
+            );
+        }
         let Some(t) = x.temp else {
             r.issue(
                 vec![Stream(j)],
@@ -407,19 +415,11 @@ pub fn solve(p: &Project) -> Solution {
             );
             continue;
         };
-        let w = x.mix.unwrap();
-        let range = if w[0] == 1. { 1.0..=95.0 } else { 10.0..=70.0 };
+        let range = if w[0] > 0. { 1.0..=95.0 } else { 10.0..=70.0 };
         if !range.contains(&t) {
             r.issue(
                 vec![Stream(j)],
                 "Outside liquid model at 1 atm. Use 1–95 °C for water or 10–70 °C for organics.",
-                false,
-            );
-        }
-        if w[0] > 0. && (w[1] > 0. || w[2] > 0.) {
-            r.issue(
-                vec![Stream(j)],
-                "Water and organic phase separation is outside this model.",
                 false,
             );
         }
