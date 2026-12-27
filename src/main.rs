@@ -1099,10 +1099,18 @@ impl App {
                 hit = Some(item);
                 drag = Drag::Move(i, center - p);
             }
-            if u.kind.accepts(self.p.inputs(i).len()) {
+            let input_count = self.p.inputs(i).len();
+            if u.kind.accepts(input_count) {
                 let a = screen(port(&self.p, i, v, false));
                 let over = a.distance(cursor) < 18. || area.contains(cursor);
-                painter.circle_filled(a, if over { 6. } else { 4. }, TEAL);
+                // A connected manifold's centre is only a target for adding another inlet.
+                let connecting = matches!(
+                    self.wire.or(self.drag),
+                    Some(Drag::Connect(..) | Drag::Loose(_))
+                );
+                if input_count == 0 || connecting {
+                    painter.circle_filled(a, if over { 6. } else { 4. }, TEAL);
+                }
                 if over {
                     inlet = Some(i);
                 }
