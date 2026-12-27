@@ -7,7 +7,34 @@ fn main() {
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let png = include_bytes!("app_icon.png");
-    let mut ico = vec![0, 0, 1, 0, 1, 0, png[19], png[23], 0, 0, 1, 0, 32, 0];
+    let dimension = |bytes: &[u8]| {
+        let pixels = u32::from_be_bytes(bytes.try_into().unwrap());
+        assert!(
+            (1..=256).contains(&pixels),
+            "Windows icon must be 1 to 256 pixels per side"
+        );
+        if pixels == 256 {
+            0
+        } else {
+            pixels as u8
+        }
+    };
+    let mut ico = vec![
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        dimension(&png[16..20]),
+        dimension(&png[20..24]),
+        0,
+        0,
+        1,
+        0,
+        32,
+        0,
+    ];
     ico.extend((png.len() as u32).to_le_bytes());
     ico.extend(22u32.to_le_bytes());
     ico.extend(png);

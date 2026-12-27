@@ -13,7 +13,10 @@ fn color(c: Color32) -> String {
 // Keep simple ASCII labels compact. Use embedded TrueType glyph IDs for
 // Unicode and a ToUnicode CMap so engineering symbols survive copy/paste.
 #[derive(Default)]
-struct Glyphs(std::collections::BTreeMap<u16, char>);
+struct Glyphs(
+    std::collections::BTreeMap<u16, char>,
+    Option<ttf_parser::Face<'static>>,
+);
 impl Glyphs {
     fn encode(&mut self, t: &str) -> (&'static str, String) {
         if t.is_ascii() {
@@ -27,7 +30,9 @@ impl Glyphs {
                 ),
             );
         }
-        let face = ttf_parser::Face::parse(epaint_default_fonts::UBUNTU_LIGHT, 0).unwrap();
+        let face = self.1.get_or_insert_with(|| {
+            ttf_parser::Face::parse(epaint_default_fonts::UBUNTU_LIGHT, 0).unwrap()
+        });
         let mut out = String::from("<");
         for c in t.chars() {
             let text = if face.glyph_index(c).is_some() {
@@ -45,7 +50,7 @@ impl Glyphs {
         ("U", out)
     }
     fn objects(&self) -> Vec<String> {
-        let face = ttf_parser::Face::parse(epaint_default_fonts::UBUNTU_LIGHT, 0).unwrap();
+        let face = self.1.as_ref().unwrap();
         let mut widths = String::new();
         let mut map=String::from("/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n/CMapName /OpenFLOSIM def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n");
         for group in self.0.iter().collect::<Vec<_>>().chunks(100) {
@@ -135,7 +140,9 @@ pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
     }
     let mut pdf = b"%PDF-1.4\n".to_vec();
     use std::io::Write as _;
-    let mut xref = String::from("xref\n0 11\n0000000000 65535 f \n");
+    let unicode = glyphs.1.is_some();
+    let count = if unicode { 11 } else { 6 };
+    let mut xref = format!("xref\n0 {count}\n0000000000 65535 f \n");
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
@@ -143,26 +150,41 @@ pub fn render(d: &Drawing, view: usize, title: &str) -> Vec<u8> {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
         format!("<< /Length {} >>\nstream\n{stream}endstream", stream.len()),
     ];
-    objects.extend(glyphs.objects());
+    if unicode {
+        objects.extend(glyphs.objects());
+    } else {
+        objects[2] = objects[2].replace(" /U 6 0 R", "");
+    }
     for (i, obj) in objects.iter().enumerate() {
         writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
         writeln!(pdf, "{} 0 obj\n{obj}\nendobj", i + 1).unwrap();
     }
-    writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
-    let bytes = epaint_default_fonts::UBUNTU_LIGHT;
-    writeln!(
-        pdf,
-        "10 0 obj\n<< /Length {0} /Length1 {0} >>\nstream",
-        bytes.len()
-    )
-    .unwrap();
-    pdf.extend_from_slice(bytes);
-    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    if unicode {
+        writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
+        let bytes = epaint_default_fonts::UBUNTU_LIGHT;
+        writeln!(
+            pdf,
+            "10 0 obj\n<< /Length {0} /Length1 {0} >>\nstream",
+            bytes.len()
+        )
+        .unwrap();
+        pdf.extend_from_slice(bytes);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    }
     let offset = pdf.len();
     write!(
         pdf,
-        "{xref}trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF\n"
+        "{xref}trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF\n"
     )
     .unwrap();
     pdf
+}
+
+#[test]
+fn ascii_export_omits_font() {
+    let d = crate::drawing::diagram(&flowsim::Project::example(), &Default::default(), 0, false);
+    let bytes = render(&d, 0, "ASCII");
+    assert!(bytes.len() < 30000);
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert!(!text.contains("/FontFile2") && !text.contains("/U 6"));
 }

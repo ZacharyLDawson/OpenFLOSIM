@@ -1,0 +1,321 @@
+use super::*;
+use std::sync::mpsc::{self, Receiver};
+
+#[derive(Default)]
+pub struct Panel {
+    pub tab: usize,
+    query: String,
+    draft: Material,
+    message: String,
+    pending: Option<Receiver<(String, Result<(String, f64), String>)>>,
+    feed: Option<usize>,
+    amounts: Mix,
+    mole: bool,
+}
+impl Panel {
+    pub fn tabs(&mut self, ui: &mut Ui, count: usize) {
+        ui.horizontal(|ui| {
+            for (i, label) in [
+                "Project",
+                "Find liquids",
+                "Custom material",
+                "Feed composition",
+            ]
+            .iter()
+            .enumerate()
+            {
+                if ui.selectable_value(&mut self.tab, i, *label).clicked() {
+                    self.message.clear();
+                    self.feed = None;
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.strong(format!("{count} / {N}"));
+            });
+        });
+        ui.separator();
+    }
+    fn add(&mut self, p: &mut Project, m: &Material) {
+        self.message = match p.add_material(m) {
+            Ok(()) => format!("Added {}. Set percentages in Feed composition.", m.name),
+            Err(e) => e.into(),
+        };
+    }
+    pub fn body(&mut self, ui: &mut Ui, p: &mut Project) {
+        match self.tab {
+            1 => {
+                ui.horizontal(|ui| {
+                    ui.strong(format!("{} reference liquids", catalog().len()));
+                    ui.add(
+                        TextEdit::singleline(&mut self.query)
+                            .desired_width(315.)
+                            .hint_text("Search by name, formula or CAS number"),
+                    );
+                });
+                ui.label(
+                    "Estimates at 25 °C and 1 atm. Solutions keep their listed mass concentration.",
+                );
+                ui.separator();
+                let q = self.query.trim().to_lowercase();
+                let matches: Vec<_> = catalog()
+                    .iter()
+                    .filter(|m| {
+                        m.name.to_lowercase().contains(&q)
+                            || m.reference.to_lowercase().contains(&q)
+                    })
+                    .collect();
+                if matches.is_empty() {
+                    ui.label("No match. Try Custom material for a new compound or bulk mixture.");
+                }
+                ScrollArea::vertical().id_salt("catalog").max_height(330.).show_rows(ui,44.,matches.len(),|ui,range|{
+ for i in range{let m=matches[i];
+ ui.push_id(i,|ui|{ui.horizontal(|ui|{
+ let used=p.names.iter().any(|n|n.eq_ignore_ascii_case(&m.name));
+ if ui.add_enabled(!used && p.names.len()<N,Button::new(if used{"Added"}else{"+ Add"}).min_size(vec2(62.,30.))).clicked(){self.add(p,m);}
+ ui.vertical(|ui|{
+ ui.horizontal(|ui|{ui.strong(&m.name);ui.weak(&m.reference);});
+ ui.label(format!("ρ  {:.3} kg/m³      Cp  {:.4} kJ/(kg K)      μ  {:.5} mPa s      {}",m.rho,m.cp,m.mu,if m.mw==0.{"Bulk solution".into()}else{format!("{:.4} g/mol",m.mw)}));
+ });
+ });});
+ }
+ });
+            }
+            2 => {
+                ui.label("Define a liquid or a bulk mixture. Use measured effective properties.");
+                let d = &mut self.draft;
+                Grid::new("new_material")
+                    .spacing(vec2(16., 9.))
+                    .show(ui, |ui| {
+                        ui.label("Name");
+                        if ui
+                            .add(TextEdit::singleline(&mut d.name).char_limit(70))
+                            .changed()
+                        {
+                            d.mw = 0.;
+                            self.message.clear();
+                        }
+                        ui.end_row();
+                        for (name, val, unit) in [
+                            ("Density", &mut d.rho, "kg/m³"),
+                            ("Heat capacity", &mut d.cp, "kJ/(kg K)"),
+                            ("Dynamic viscosity", &mut d.mu, "mPa s"),
+                            ("Molar mass", &mut d.mw, "g/mol  •  optional"),
+                        ] {
+                            ui.label(name);
+                            ui.add_sized(
+                                [150., 24.],
+                                DragValue::new(val)
+                                    .max_decimals(8)
+                                    .range(0.0..=1e6)
+                                    .speed(0.01),
+                            );
+                            ui.label(unit);
+                            ui.end_row();
+                        }
+                    });
+                ui.weak("Use zero molar mass for bulk materials. Molar units require a defined molecular weight.");
+                if ui
+                    .add_enabled(
+                        self.pending.is_none() && !d.name.trim().is_empty(),
+                        Button::new("Look up molar mass on PubChem"),
+                    )
+                    .on_hover_text("Sends only this compound name to PubChem")
+                    .clicked()
+                {
+                    let name = d.name.trim().to_owned();
+                    let (tx, rx) = mpsc::channel();
+                    self.pending = Some(rx);
+                    self.message = "Searching PubChem…".into();
+                    std::thread::spawn(move || {
+                        let r = lookup(&name);
+                        let _ = tx.send((name, r));
+                    });
+                }
+                if let Some(rx) = &self.pending {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(120));
+                    if let Ok((name, result)) = rx.try_recv() {
+                        self.pending = None;
+                        if name == d.name.trim() {
+                            self.message = match result {
+                                Ok((formula, mw)) => {
+                                    d.mw = mw;
+                                    format!("PubChem returned {formula} · {mw} g/mol. Verify the compound before adding.")
+                                }
+                                Err(e) => e,
+                            };
+                        }
+                    }
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Add to project").clicked() {
+                        let material = self.draft.clone();
+                        self.add(p, &material);
+                    }
+                    if ui.button("Clear").clicked() {
+                        self.draft = Material::default();
+                        self.message.clear();
+                    }
+                });
+            }
+            _ => self.recipe(ui, p),
+        }
+        ui.separator();
+        ui.colored_label(BLUE, &self.message);
+    }
+    fn recipe(&mut self, ui: &mut Ui, p: &mut Project) {
+        let feeds: Vec<_> = p
+            .streams
+            .iter()
+            .enumerate()
+            .filter_map(|(j, s)| (p.units[s.from].kind == Kind::Feed).then_some(j))
+            .collect();
+        let Some(&first) = feeds.first() else {
+            ui.label("Connect a feed stream to enter its composition.");
+            return;
+        };
+        let mut j = self.feed.filter(|i| feeds.contains(i)).unwrap_or(first);
+        ui.horizontal(|ui| {
+            ComboBox::from_id_salt("feed")
+                .selected_text(&p.streams[j].tag)
+                .show_ui(ui, |ui| {
+                    for &i in &feeds {
+                        let s = &p.streams[i];
+                        ui.selectable_value(
+                            &mut j,
+                            i,
+                            format!("{}  /  {}", p.units[s.from].tag, s.tag),
+                        );
+                    }
+                });
+            if ui
+                .selectable_value(&mut self.mole, false, "Mass %")
+                .changed()
+                | ui.selectable_value(&mut self.mole, true, "Mole %")
+                    .changed()
+            {
+                self.feed = None;
+            }
+            if ui.button("Reload feed").clicked() {
+                self.feed = None;
+            }
+            if ui.button("Clear entries").clicked() {
+                self.feed = Some(j);
+                self.amounts = [0.; N];
+            }
+        });
+        let s = &mut p.streams[j];
+        if self.feed != Some(j) {
+            if self.mole && !p.data.molar(s.mix) {
+                self.mole = false;
+                self.message = "This feed contains a bulk material. Use mass percentages.".into();
+            }
+            self.amounts = if self.mole {
+                convert(s.mix, true, p.data.mw)
+            } else {
+                s.mix
+            }
+            .map(|x| 100. * x);
+            self.feed = Some(j);
+        }
+        ScrollArea::vertical()
+            .id_salt("recipe")
+            .max_height(300.)
+            .show(ui, |ui| {
+                Grid::new("amounts").striped(true).show(ui, |ui| {
+                    for (k, name) in p.names.iter().enumerate() {
+                        ui.label(name);
+                        let enabled = !self.mole || p.data.mw[k] > 0.;
+                        if ui
+                            .add_enabled(
+                                enabled,
+                                DragValue::new(&mut self.amounts[k])
+                                    .range(0.0..=100.)
+                                    .suffix(" %")
+                                    .max_decimals(7)
+                                    .speed(0.1),
+                            )
+                            .changed()
+                        {
+                            self.message.clear();
+                        }
+                        if !enabled {
+                            ui.weak("Mass only");
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+        let total: f64 = self.amounts.iter().sum();
+        let ready =
+            (total - 100.).abs() < 1e-6 && self.amounts[p.names.len()..].iter().all(|x| *x == 0.);
+        ui.horizontal(|ui| {
+            ui.colored_label(
+                if ready { TEAL } else { RED },
+                format!("Total  {total:.6} %"),
+            );
+            if ui
+                .add_enabled(ready, Button::new("Apply to feed"))
+                .clicked()
+            {
+                let w = self.amounts.map(|x| x / total);
+                s.mix = if self.mole {
+                    convert(w, false, p.data.mw)
+                } else {
+                    w
+                };
+                s.mole = self.mole;
+                self.message = format!("Applied to {}", s.tag);
+            }
+        });
+        ui.weak("Enter exactly 100%. Switching basis or feed reloads saved values.");
+    }
+}
+
+fn lookup(name: &str) -> Result<(String, f64), String> {
+    let encoded: String = name.bytes().map(|b| format!("%{b:02X}")).collect();
+    let url=format!("https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/{encoded}/property/MolecularWeight,MolecularFormula/JSON");
+    #[cfg(not(windows))]
+    let mut cmd = std::process::Command::new("curl");
+    #[cfg(windows)]
+    let mut cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = std::process::Command::new(
+            PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows directory unavailable")?)
+                .join("System32/curl.exe"),
+        );
+        cmd.creation_flags(0x08000000);
+        cmd
+    };
+    let output = cmd
+        .args([
+            "-q",
+            "-fsS",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "200000",
+            &url,
+        ])
+        .output()
+        .map_err(|_| "PubChem unavailable. Enter the properties manually.")?;
+    let err = "No unique PubChem result. Check the name or enter the properties manually.";
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).map_err(|_| err)?;
+    let rows = json["PropertyTable"]["Properties"].as_array().ok_or(err)?;
+    if rows.len() != 1 {
+        return Err(err.into());
+    }
+    let r = &rows[0];
+    let mw = r["MolecularWeight"]
+        .as_str()
+        .and_then(|x| x.parse::<f64>().ok())
+        .filter(|x| *x > 0. && x.is_finite())
+        .ok_or(err)?;
+    Ok((r["MolecularFormula"].as_str().ok_or(err)?.into(), mw))
+}
+#[test]
+#[ignore = "requires PubChem"]
+fn live_lookup() {
+    assert_eq!(lookup("acetone").unwrap().0, "C3H6O");
+}

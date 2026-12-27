@@ -411,16 +411,30 @@ impl App {
         else {
             return;
         };
-        let mut text=String::from("Stream,kg/s,deg C,kPa abs,m/s,Pipe drop kPa,Shaft kW,Water mass fraction,Benzene mass fraction,Toluene mass fraction,Methanol mass fraction\n");
+        let mut text = String::from("Stream,kg/s,deg C,kPa abs,m/s,Pipe drop kPa,Shaft kW");
+        for n in &self.p.names {
+            let safe = n.replace('"', "\"\"");
+            let prefix = if n.trim_start().starts_with(['=', '+', '-', '@']) {
+                "'"
+            } else {
+                ""
+            };
+            text.push_str(&format!(",\"{prefix}{safe} mass fraction\""));
+        }
+        text.push('\n');
         for (s, x) in self.p.streams.iter().zip(&self.r.states) {
             let mut tag = s.tag.replace('"', "\"\"");
             if tag.trim_start().starts_with(['=', '+', '-', '@']) {
                 tag.insert(0, '\'');
             }
             let temp = x.temp.map(|t| t.to_string()).unwrap_or_default();
-            let [a, b, c, d] = x.mix.unwrap();
+            let fractions = x.mix.unwrap()[..self.p.names.len()]
+                .iter()
+                .map(f64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
             text.push_str(&format!(
-                "\"{tag}\",{},{temp},{},{},{},{},{a},{b},{c},{d}\n",
+                "\"{tag}\",{},{temp},{},{},{},{},{fractions}\n",
                 x.mass.unwrap(),
                 x.pressure.map(|v| v.to_string()).unwrap_or_default(),
                 x.pressure
@@ -486,17 +500,19 @@ impl App {
                         .on_hover_text(
                             "Solve component flows without pressure or temperature inputs",
                         );
-                    ui.add(
-                        Label::new(
-                            RichText::new(format!(
-                                "{}{}     /     Steady state",
-                                self.title(),
-                                if self.dirty { " *" } else { "" }
-                            ))
-                            .strong(),
-                        )
-                        .truncate(),
-                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(
+                                RichText::new(format!(
+                                    "{}{}     /     Steady state",
+                                    self.title(),
+                                    if self.dirty { " *" } else { "" }
+                                ))
+                                .strong(),
+                            )
+                            .truncate(),
+                        );
+                    });
                 });
                 ui.add_space(3.);
                 ui.horizontal_wrapped(|ui| {
@@ -556,6 +572,11 @@ impl App {
                             }
                             1 => {
                                 self.clipboard(ui);
+                                group(ui, "Properties", |ui| {
+                                    if ui.button("Components…").clicked() {
+                                        self.fluids = true;
+                                    }
+                                });
                                 group(ui, "Solver", |ui| {
                                     if tool(ui, "Check").clicked() {
                                         self.run(false);

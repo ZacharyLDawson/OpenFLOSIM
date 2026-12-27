@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 mod drawing;
 mod inspector;
+mod materials;
 mod pdf;
 mod ribbon;
 use drawing::*;
@@ -29,7 +30,10 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(|cc| {
-            if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/segoeui.ttf") {
+            if let Ok(bytes) = std::fs::read(
+                PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
+                    .join("Fonts/segoeui.ttf"),
+            ) {
                 let mut fonts = FontDefinitions::default();
                 fonts
                     .font_data
@@ -87,6 +91,8 @@ struct App {
     wire: Option<Drag>,
     view: usize,
     fluids: bool,
+    floating: bool,
+    materials: materials::Panel,
     grid: bool,
     scale: bool,
     snap_grid: bool,
@@ -590,14 +596,14 @@ impl App {
                             ui.colored_label(TEAL,x.mass.map(|m|s.total_flow(self.p.data,x.mix,m)).unwrap_or_default());
                             if self.p.mass_only{
                                 let w=x.mix.unwrap();
-                                ui.label((0..4).filter(|k|w[*k]>0.).map(|k|format!("{} {}",FLUIDS[k],flow(s,w[k]*x.mass.unwrap()))).collect::<Vec<_>>().join(" / "));
+                                ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {}",self.p.names[k],flow(s,w[k]*x.mass.unwrap()))).collect::<Vec<_>>().join(" / "));
                             }else{
                             ui.colored_label(TEAL,x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"Unknown".into()));
                             ui.label(x.pressure.map(|p|format!("{} abs",quantity(PRESSURE,self.p.display.pressure,p))).unwrap_or_default());
                             ui.label(x.heat().map(|q|quantity(POWER,self.p.display.duty,q)).unwrap_or_default());
                             ui.label(if x.pressure.is_some(){format!("{:.2} m/s",x.velocity)}else{"Unavailable".into()});}
                             if let Some(w)=x.mix{
-                                ui.label((0..4).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",FLUIDS[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
+                                ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {:.2}%",self.p.names[k],w[k]*100.)).collect::<Vec<_>>().join(" / "));
                             }
                             ui.end_row();
                         }
@@ -887,6 +893,9 @@ impl App {
                         self.select(Item::Unit(i));
                     } else if let Some(item) = hit {
                         self.select(item);
+                        if resp.double_clicked() && self.wire.is_none() {
+                            self.floating = true;
+                        }
                     } else {
                         self.selected = None;
                     }
@@ -972,6 +981,7 @@ impl App {
         if let Some(data) = src.pop() {
             dst.push(self.p.clone());
             self.p = data;
+            self.materials = Default::default();
             self.restored = true;
             self.snapshot.clone_from(&self.p);
             self.wire = None;
@@ -1127,7 +1137,7 @@ mod tests {
         app.restore(true);
         let col = app.p.add(Kind::Column, [0.; 2]);
         app.p.connect(0, Some(col), [0.; 2]);
-        assert_eq!(app.p.streams[0].mix, [0.6, 0., 0., 0.4]);
+        assert_eq!(app.p.streams[0].mix, base([0.6, 0., 0., 0.4], 0.));
     }
     #[test]
     fn delete_with_stale_alarm_then_reconnect() {
@@ -1144,7 +1154,7 @@ mod tests {
         let saved = serde_json::to_vec(&app.p).unwrap();
         let mut p: Project = serde_json::from_slice(&saved).unwrap();
         let j = p.connect(0, Some(1), [0.; 2]);
-        assert_eq!(p.streams[j].mix, [0., 0.4, 0.6, 0.]);
+        assert_eq!(p.streams[j].mix, base([0., 0.4, 0.6, 0.], 0.));
     }
     #[test]
     fn project_round_trip_and_export() {

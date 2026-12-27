@@ -8,7 +8,7 @@ fn pipe(ui: &mut Ui, p: &mut Pipe) {
         ("Length", &mut p.length, 1., 0.),
         ("Bore", &mut p.diameter, 0.001, 0.01),
         ("Roughness", &mut p.roughness, 0.001, 0.),
-        ("Elevation Δ", &mut p.rise, 1., -1e6),
+        ("Elevation", &mut p.rise, 1., -1e6),
     ]
     .into_iter()
     .enumerate()
@@ -111,7 +111,10 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
                     for (unit, _) in units {
                         if ui
                             .add_enabled(
-                                k < MASS.len() || mix.is_some(),
+                                k < MASS.len()
+                                    || mix.is_some_and(|w| {
+                                        k < MASS.len() + VOLUME.len() || data.molar(w)
+                                    }),
                                 SelectableLabel::new(k == i, *unit),
                             )
                             .clicked()
@@ -130,7 +133,7 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
         ui.weak("Converted using liquid composition. Specified mass flow stays fixed when properties change.");
     }
 }
-fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits) {
+fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) {
     let spec = &mut u.spec;
     let kind = u.kind;
     if matches!(kind, Kind::Column | Kind::Separator) {
@@ -143,10 +146,10 @@ fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits) {
         }
         if let Some(rule) = &mut spec.product {
             ComboBox::from_label("Key component")
-                .selected_text(FLUIDS[rule.component.min(3)])
+                .selected_text(&names[rule.component.min(names.len() - 1)])
                 .show_ui(ui, |ui| {
-                    for (i, name) in FLUIDS.iter().enumerate() {
-                        ui.selectable_value(&mut rule.component, i, *name);
+                    for (i, name) in names.iter().enumerate() {
+                        ui.selectable_value(&mut rule.component, i, name);
                     }
                 });
             ui.label("Overhead purity by mass");
@@ -203,8 +206,8 @@ fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits) {
         }
         Kind::Separator => {
             ui.label("Fraction to upper outlet");
-            for (i, x) in spec.recovery.iter_mut().enumerate() {
-                ui.add(Slider::new(x, 0.0..=1.).text(FLUIDS[i]));
+            for (i, x) in spec.recovery.iter_mut().take(names.len()).enumerate() {
+                ui.add(Slider::new(x, 0.0..=1.).text(&names[i]));
             }
         }
         _ => {}
@@ -285,17 +288,35 @@ fn field(
         }
     });
 }
-fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &mut String) {
+fn composition(
+    ui: &mut Ui,
+    s: &mut Stream,
+    state: State,
+    feed: bool,
+    search: &mut String,
+    names: &[String],
+    data: Data,
+) {
     heading(ui, "Composition");
+    let molar = (if feed { Some(s.mix) } else { state.mix }).is_some_and(|w| data.molar(w));
+    let mut mole = s.mole && molar;
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut s.mole, false, "Mass %");
-        ui.selectable_value(&mut s.mole, true, "Mole %");
+        if ui.selectable_value(&mut mole, false, "Mass %").clicked() {
+            s.mole = false;
+        }
+        if ui
+            .add_enabled(molar, SelectableLabel::new(mole, "Mole %"))
+            .clicked()
+        {
+            s.mole = true;
+            mole = true;
+        }
     });
     let Some(w) = (if feed { Some(s.mix) } else { state.mix }) else {
         ui.weak("Run to calculate composition.");
         return;
     };
-    let mut fractions = if s.mole { convert(w, true) } else { w };
+    let mut fractions = if mole { convert(w, true, data.mw) } else { w };
     if feed {
         ui.add(
             TextEdit::singleline(search)
@@ -303,12 +324,17 @@ fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &m
                 .desired_width(220.),
         );
     }
-    for k in 0..4 {
-        if feed && !FLUIDS[k].to_lowercase().contains(&search.to_lowercase()) {
+    for k in 0..names.len() {
+        if feed && !names[k].to_lowercase().contains(&search.to_lowercase()) {
             continue;
         }
         ui.horizontal(|ui| {
-            ui.add_sized([74., 22.], Label::new(FLUIDS[k]));
+            ui.add_sized([74., 22.], Label::new(&names[k]).truncate())
+                .on_hover_text(&names[k]);
+            if mole && data.mw[k] == 0. {
+                ui.weak("Mass only");
+                return;
+            }
             if feed {
                 let mut value = fractions[k] * 100.;
                 if ui
@@ -320,12 +346,16 @@ fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &m
                     )
                     .changed()
                 {
-                    let rest: f64 = (0..4).filter(|j| *j != k).map(|j| fractions[j]).sum();
+                    let rest: f64 = (0..names.len())
+                        .filter(|j| *j != k)
+                        .map(|j| fractions[j])
+                        .sum();
                     let other = match k {
                         0 => 3,
                         3 => 0,
                         1 => 2,
-                        _ => 1,
+                        2 => 1,
+                        _ => 0,
                     };
                     for (j, x) in fractions.iter_mut().enumerate() {
                         *x = if j == k {
@@ -338,14 +368,14 @@ fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &m
                             0.
                         };
                     }
-                    s.mix = if s.mole {
-                        convert(fractions, false)
+                    s.mix = if mole {
+                        convert(fractions, false, data.mw)
                     } else {
                         fractions
                     };
                 }
                 if ui.small_button("Pure").clicked() {
-                    s.mix = [0.; 4];
+                    s.mix = [0.; N];
                     s.mix[k] = 1.;
                 }
             } else {
@@ -356,21 +386,29 @@ fn composition(ui: &mut Ui, s: &mut Stream, state: State, feed: bool, search: &m
     if feed {
         ui.weak("Editing a percentage redistributes the remainder. Use Pure to switch fluids.");
     }
-    ui.weak("Edit Cp, density and viscosity in Customize → Fluid data.");
+    if !molar {
+        ui.weak("Bulk materials use mass and liquid volume units.");
+    }
 }
 impl App {
     pub fn fluid_data(&mut self, ctx: &Context) {
         if !self.fluids {
             return;
         }
-        let data = &mut self.p.data;
-        Window::new("Fluid data • project assumptions")
+        Window::new("Components   /   Liquid properties")
+            .default_width(695.)
             .open(&mut self.fluids)
             .show(ctx, |ui| {
-                ui.label("Constant liquid properties • defaults near 25 °C");
+                let panel=&mut self.materials;
+ panel.tabs(ui,self.p.names.len());
+ if panel.tab!=0{panel.body(ui,&mut self.p);return;}
+ let data=&mut self.p.data;
+ let names=&self.p.names;
+ ui.label("Constant liquid properties • edits apply to this project");ui.weak("Check phase and miscibility separately. No reaction, phase change or heat of dilution.");
+ ScrollArea::vertical().max_height(350.).show(ui,|ui|{
                 Grid::new("data").striped(true).show(ui, |ui| {
                     let d = &mut self.p.display;
-                    ui.strong("Component");
+                    ui.strong("Component");ui.strong("g/mol");
                     for (title, table, index) in [
                         ("Heat capacity", HEAT_CAP, &mut d.cp),
                         ("Density", DENSITY, &mut d.density),
@@ -382,8 +420,9 @@ impl App {
                         });
                     }
                     ui.end_row();
-                    for (k, name) in FLUIDS.iter().enumerate() {
-                        ui.label(*name);
+                    for (k, name) in names.iter().enumerate() {
+                        ui.add_sized([180.,24.],Label::new(name).truncate()).on_hover_text(name);
+                        if data.mw[k]>0.{ui.label(format!("{:.4}",data.mw[k]));}else{ui.weak("Bulk");}
                         number(ui, &mut data.cp[k], scale(HEAT_CAP, d.cp).1, 1e-5, 1e6);
                         number(ui, &mut data.rho[k], scale(DENSITY, d.density).1, 1e-5, 1e6);
                         number(
@@ -396,18 +435,55 @@ impl App {
                         ui.end_row();
                     }
                 });
-                ui.label("Mass-weighted Cp and viscosity, additive liquid volumes.");
-                if ui.button("Restore defaults").clicked() {
-                    *data = Data::default();
+                });ui.label("Mass-weighted Cp and viscosity, additive liquid volumes.");
+                if ui.button("Reset original four fluids").clicked() {
+                    let d=Data::default();data.cp[..4].copy_from_slice(&d.cp[..4]);data.rho[..4].copy_from_slice(&d.rho[..4]);data.mu[..4].copy_from_slice(&d.mu[..4]);
                 }
             });
     }
 }
 impl App {
     pub fn inspector(&mut self, ctx: &Context) {
-        SidePanel::right("properties").default_width(285.).width_range(258.0..=400.).show(ctx, |ui| {
-            heading(ui, "Properties");
-            ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        if self.floating {
+            let mut open = true;
+            let title = self
+                .selected
+                .map(|i| format!("Properties   /   {}", self.tag(i)))
+                .unwrap_or_else(|| "Properties".into());
+            Window::new(title)
+                .id(Id::new("floating_properties"))
+                .default_size(vec2(390., 490.))
+                .min_width(285.)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    if ui.button("Dock right").clicked() {
+                        self.floating = false;
+                    }
+                    self.property_body(ui);
+                });
+            if !open {
+                self.floating = false;
+            }
+        } else {
+            SidePanel::right("properties")
+                .default_width(285.)
+                .width_range(258.0..=440.)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(RichText::new("Properties").color(BLUE));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("Pop out").clicked() {
+                                self.floating = true;
+                            }
+                        });
+                    });
+                    ui.separator();
+                    self.property_body(ui);
+                });
+        }
+    }
+    fn property_body(&mut self, ui: &mut Ui) {
+        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 if let Some(i)=self.ribbon.active_note{
                     let n=&mut self.p.notes[i];
                     heading(ui,"Drawing note");
@@ -457,10 +533,10 @@ impl App {
                             let u = &mut self.p.units[i];
                             let kind = u.kind;
                             heading(ui,&kind.label());
-                            if !self.p.mass_only || !matches!(kind,Kind::Feed|Kind::Outlet|Kind::Pump|Kind::Valve|Kind::Filter){equipment(ui,u,&mut self.p.display);}
+                            if !self.p.mass_only || !matches!(kind,Kind::Feed|Kind::Outlet|Kind::Pump|Kind::Valve|Kind::Filter){equipment(ui,u,&mut self.p.display,&self.p.names);}
                             if let Some(saved)=&u.detached{
                                 ui.label("Disconnected • retained composition");
-                                for (k,w) in saved.mix.iter().enumerate(){if *w>0.{ui.label(format!("{} {:.3} mass %",FLUIDS[k],100.*w));}}
+                                for (k,w) in saved.mix.iter().enumerate(){if *w>0.{ui.label(format!("{} {:.3} mass %",self.p.names[k],100.*w));}}
                             }
                             if self.view == 1 {
                                 ui.label("Block group");
@@ -507,7 +583,8 @@ impl App {
                         self.r.states.get(j).copied().unwrap_or_default()
                     };
                     heading(ui, &format!("Stream   /   {}", s.tag));
-                    stream_controls(ui,s,state,feed,self.p.data,&mut self.p.display,self.p.mass_only,self.view,&mut self.search);
+                    if ui.button("Components…").clicked(){self.fluids=true;}
+                    stream_controls(ui,s,state,feed,self.p.data,&mut self.p.display,self.p.mass_only,self.view,&mut self.search,&self.p.names);
                     ui.collapsing("Pipe details", |ui| pipe(ui, &mut s.pipe));
                     if let Some(i) = s.to {
                         if ui.button("Disconnect inlet").clicked() {
@@ -517,7 +594,6 @@ impl App {
                     }
                 });
             });
-        });
     }
     fn calculation(&self, ui: &mut Ui, item: Item) {
         let i = match item {
@@ -555,11 +631,11 @@ impl App {
             let w = x.mix.unwrap();
             ui.label(flow(&self.p.streams[j], m));
             sum += sign * m;
-            for k in 0..4 {
+            for k in 0..self.p.names.len() {
                 if w[k] > 0. {
                     ui.label(format!(
                         "{}   {}",
-                        FLUIDS[k],
+                        self.p.names[k],
                         flow(&self.p.streams[j], m * w[k])
                     ));
                 }
@@ -595,7 +671,7 @@ impl App {
                     let unit = &self.p.streams[ins[0]];
                     ui.label(format!(
                         "{} fed = {}",
-                        FLUIDS[rule.component],
+                        self.p.names[rule.component],
                         flow(unit, key)
                     ));
                     ui.label(format!(
@@ -665,6 +741,7 @@ fn stream_controls(
     mass_only: bool,
     view: usize,
     search: &mut String,
+    names: &[String],
 ) {
     ComboBox::from_label("Line type")
         .selected_text(format!("{:?}", s.role))
@@ -745,14 +822,14 @@ fn stream_controls(
         }
         ui.weak("Tags add drawing symbols only. Clear a tag to remove its symbol.");
     }
-    composition(ui, s, state, feed, search);
+    composition(ui, s, state, feed, search, names, data);
     if let Some(w) = if feed { Some(s.mix) } else { state.mix } {
         ui.collapsing("Density & concentrations", |ui| {
             let rho = data.density(w);
             selector(ui, DENSITY, &mut display.density);
             let density = |x| quantity(DENSITY, display.density, x);
             ui.strong(format!("Mixture   {}", density(rho)));
-            for (name, fraction) in FLUIDS.iter().zip(w) {
+            for (name, fraction) in names.iter().zip(w) {
                 if fraction > 0. {
                     ui.label(format!("{name}   {}", density(rho * fraction)));
                 }

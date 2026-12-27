@@ -143,7 +143,7 @@ pub(super) fn iterate(p: &Project) -> Solution {
                 r.issue(targets(),&format!("Recycle converged in {step} iterations. Loop pressure and dependent pressures require a network model and are unavailable."),true);
                 if r.balance.is_some() {
                     let mut b = [0.; 3];
-                    let mut components = [0.; 4];
+                    let mut components = [0.; N];
                     for (s, x) in p.streams.iter().zip(&r.states) {
                         let sign = (p.units[s.from].kind == Kind::Feed) as i32
                             - (p.units[s.to.unwrap()].kind == Kind::Outlet) as i32;
@@ -182,7 +182,7 @@ fn loop_closes() {
     assert!(r.balance.unwrap().iter().all(|x| x.abs() < 1e-8));
     assert!(r.states[0].pressure.is_some() && r.states[7].pressure.is_none());
     p.mass_only = true;
-    p.streams[0].mix = [0.6, 0., 0., 0.4];
+    p.streams[0].mix = base([0.6, 0., 0., 0.4], 0.);
     let r = solve(&p);
     assert!(!r.failed());
     assert!(close(r.states[7].mix.unwrap()[3], 0.4));

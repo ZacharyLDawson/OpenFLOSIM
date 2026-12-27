@@ -140,13 +140,24 @@ pub fn rate_scale(i: usize, data: Data, w: Option<Mix>) -> (&'static str, f64) {
     let Some(&(u, f)) = MOLAR.get(i - VOLUME.len()) else {
         return MASS[0];
     };
-    (u, f * w.iter().zip(MW).map(|(x, m)| x / m).sum::<f64>())
+    if !data.molar(w) {
+        return MASS[0];
+    }
+    (
+        u,
+        f * w
+            .iter()
+            .zip(data.mw)
+            .filter(|(_, m)| *m > 0.)
+            .map(|(x, m)| x / m)
+            .sum::<f64>(),
+    )
 }
 #[test]
 fn conversions() {
     assert!(close(scale(PRESSURE, 5).1 * 101.325, 1.));
     assert!(close(scale(DENSITY, 2).1 * 997., 0.997));
-    let w = Some([1., 0., 0., 0.]);
+    let w = Some(base([1., 0., 0., 0.], 0.));
     assert!(close(
         rate_scale(MASS.len(), Data::default(), w).1 * 0.997,
         3600.

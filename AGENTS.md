@@ -10,6 +10,9 @@ Build an MIT-licensed Windows desktop process simulator for first- through third
 - Keep the executable and window icons in sync with app_icon.png. Use Cargo package metadata in the title and ribbon.
 - Test independent hydraulic paths, recycle closure, unit conversion and Unicode PDF text. Never report a synthetic recycle feed pressure as a solved value.
 
+- Keep the custom material form generic. Do not prepopulate example materials. Maintain compatibility with three- and four-component files. Keep project names, molecular weights, composition, split recoveries and workbook columns aligned. Test mass-only bulk materials and multicomponent balances.
+- Keep catalog generation reproducible with tools/catalog.py. Only the explicit PubChem action should send a compound name. Test the optional lookup with cargo test --release -- --include-ignored when online.
+
 ## Learning and physics
 
 - Start with steady-state feeds, mixers and outlets. Students should reproduce a worksheet, leave a value unknown and solve forward or backward. Check the example with water at 2 kg/s and 20 °C plus 1 kg/s and 80 °C. Under equal constant heat capacity and adiabatic mixing expect 3 kg/s and 40 °C.
