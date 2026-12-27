@@ -86,6 +86,13 @@ struct App {
     drag: Option<Drag>,
     view: usize,
     grid: bool,
+    scale: bool,
+    snap_grid: bool,
+    no_focus: bool,
+    focus: Option<Item>,
+    no_level: bool,
+    threshold: f32,
+    workbook: bool,
     fit: bool,
     origin: Vec2,
     z: f32,
@@ -433,7 +440,7 @@ impl App {
                     }
                 }
                 ui.separator();
-                ui.checkbox(&mut self.grid, "Snap grid");
+                ui.checkbox(&mut self.grid,"Grid");ui.checkbox(&mut self.snap_grid,"Snap grid");ui.checkbox(&mut self.scale,"Scale");
                 ui.toggle_value(&mut self.hide_values, "Hide values");
                 if ui.button("Fit").clicked() {
                     self.fit = true;
@@ -506,6 +513,9 @@ impl App {
                                     .clicked()
                                 {
                                     self.select(item);
+                                    if !self.no_focus {
+                                        self.focus = Some(item);
+                                    }
                                 }
                             }
                         });
@@ -538,10 +548,12 @@ impl App {
                 });
             });
         });
-        TopBottomPanel::bottom("alarms").resizable(true).default_height(110.).min_height(64.).show(ctx, |ui| {
+        TopBottomPanel::bottom("alarms").resizable(true).default_height(147.).min_height(88.).max_height(ctx.screen_rect().height()*0.48).show(ctx, |ui| {
+            ui.set_min_height(ui.available_height());
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.past, false, format!("Messages  ({})", self.r.issues.len()));
-                ui.selectable_value(&mut self.past, true, "Resolved");
+                if ui.selectable_label(!self.workbook && !self.past,format!("Results & messages  ({})",self.r.issues.len())).clicked(){self.past=false;self.workbook=false;}
+                if ui.selectable_label(self.workbook,"Stream workbook").clicked(){self.workbook=true;self.past=false;}
+                if ui.selectable_value(&mut self.past,true,"Resolved").clicked(){self.workbook=false;}
                 ui.separator();
                 ui.weak("Time (UTC)      Severity      Source      Description");
             });
@@ -553,11 +565,23 @@ impl App {
                     }
                     return;
                 }
+                if !self.r.failed(){
+                    for (j,s) in self.p.streams.iter().enumerate(){
+                        let product=s.to.is_some_and(|i|self.p.units[i].kind==Kind::Outlet);
+                        if !self.workbook && !product {continue}
+                        let Some(x)=self.r.states.get(j) else{continue};
+                        let mass=x.mass.map(|m|flow(s,m)).unwrap_or_else(||"unknown flow".into());
+                        let temp=x.temp.map(|t|temperature(s,t)).unwrap_or_else(||"unknown temperature".into());
+                        let heat=x.heat().map(|q|format!("{q:.2} kW")).unwrap_or_default();
+                        let caption=if product{"Product"}else{"Stream"};
+                        ui.colored_label(BLUE,format!("{caption}    {}       {mass}       {temp}       Enthalpy flow   {heat}",s.tag));
+                    }
+                }
                 if let Some([m, q, w]) = self.r.balance {
                     ui.colored_label(
                         TEAL,
                         format!(
-                            "{}     OK     Overall residuals       Mass  {m:.3e} kg/s       Energy  {q:.3e} kW       Max component  {w:.3e} kg/s",
+                            "{}     OK     Balance errors (zero means balanced)       Mass  {m:.3e} kg/s       Energy  {q:.3e} kW       Max component  {w:.3e} kg/s",
                             self.stamp
                         ),
                     );
@@ -599,6 +623,18 @@ impl App {
                     self.origin = rect.size() * 0.5 - b.center().to_vec2() * self.z;
                     self.fit = false;
                 }
+                if let Some(item) = self.focus.take() {
+                    let bounds = match item {
+                        Item::Unit(i) => {
+                            Rect::from_center_size(self.p.units[i].pos[v].into(), vec2(280., 220.))
+                        }
+                        Item::Stream(j) => Rect::from_points(&route(&self.p, j, v)).expand(90.),
+                    };
+                    self.z = (rect.width() / bounds.width())
+                        .min(rect.height() / bounds.height())
+                        .clamp(0.15, 2.);
+                    self.origin = rect.size() / 2. - bounds.center().to_vec2() * self.z;
+                }
                 if resp.hovered() {
                     let zoom = ui.input(|i| (i.smooth_scroll_delta.y * 0.002).exp());
                     let cursor = resp.hover_pos().unwrap_or(rect.center()) - rect.min;
@@ -610,7 +646,7 @@ impl App {
                 let offset = rect.min + self.origin;
                 let screen = |p: Pos2| offset + p.to_vec2() * z;
                 let world = |p: Pos2| ((p - offset) / z).to_pos2();
-                let grid = self.grid;
+                let grid = self.snap_grid;
                 let snap = |p: Pos2| {
                     if grid {
                         pos2((p.x / 20.).round() * 20., (p.y / 20.).round() * 20.)
@@ -618,7 +654,7 @@ impl App {
                         p
                     }
                 };
-                if grid {
+                if self.grid {
                     let step = if z < 0.5 { 100. * z } else { 20. * z };
                     let mut x = rect.left() + self.origin.x.rem_euclid(step);
                     while x < rect.right() {
@@ -640,6 +676,33 @@ impl App {
                     );
                 }
                 d.paint(&painter, offset, z);
+                if self.scale {
+                    let start = rect.left_bottom() + vec2(18., -18.);
+                    let n = if z < 0.5 {
+                        20.
+                    } else if z < 1.5 {
+                        5.
+                    } else {
+                        2.
+                    };
+                    let end = start + vec2(20. * z * n, 0.);
+                    painter.add(Shape::line(
+                        vec![start - vec2(0., 7.), start, end, end - vec2(0., 7.)],
+                        Stroke::new(2_f32, INK),
+                    ));
+                    painter.text(
+                        start - vec2(0., 10.),
+                        Align2::LEFT_BOTTOM,
+                        format!("{n} grid cells"),
+                        FontId::proportional(12.),
+                        INK,
+                    );
+                }
+                let tolerance = if self.no_level || ui.input(|i| i.modifiers.alt) {
+                    0.
+                } else {
+                    self.threshold.max(12.) / z
+                };
                 let cursor = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.min);
                 let p = world(cursor);
                 let mut hit = None;
@@ -754,7 +817,10 @@ impl App {
                 if resp.dragged() || resp.drag_stopped() {
                     match self.drag {
                         Some(Drag::Pan) => self.origin += resp.drag_delta(),
-                        Some(Drag::Move(i, diff)) => self.p.units[i].pos[v] = snap(p + diff).into(),
+                        Some(Drag::Move(i, diff)) => {
+                            self.p.units[i].pos[v] = snap(p + diff).into();
+                            level(&mut self.p, i, v, tolerance);
+                        }
                         Some(Drag::Bend(j)) => self.p.streams[j].bend[v] = Some(snap(p).x),
                         Some(Drag::Loose(_) | Drag::Connect(_)) => {
                             let (i, loose) = match self.drag.unwrap() {
@@ -777,6 +843,13 @@ impl App {
                                 } else {
                                     self.p.connect(i, to, end.into())
                                 };
+                                if let Some(dest) = to {
+                                    level(&mut self.p, dest, v, tolerance);
+                                } else if (self.p.streams[j].end[v][1] - world(a).y).abs()
+                                    <= tolerance
+                                {
+                                    self.p.streams[j].end[v][1] = world(a).y;
+                                }
                                 self.select(Item::Stream(j));
                             }
                         }

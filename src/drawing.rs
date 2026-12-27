@@ -135,13 +135,7 @@ impl Drawing {
                     ));
                 }
                 ps.push(at(25., -27.));
-                self.area(ps, PALE, c);
-                self.rect(
-                    Rect::from_min_max(at(-22., -3.), at(22., 23.)),
-                    Color32::from_rgb(167, 208, 231),
-                    PALE,
-                );
-                self.line(vec![at(-24., -3.), at(24., -3.)], BLUE, 1.);
+                self.area(ps, Color32::WHITE, c);
             }
             Kind::Heater => {
                 self.line(vec![at(-42., 0.), at(42., 0.)], c, 2.);
@@ -351,4 +345,33 @@ impl Drawing {
             self.line(vec![valve, valve + vec2(0., 18.)], INK, 1.);
         }
     }
+}
+
+// Snap the actual port pair. Mixer inlets can be offset from the symbol centre.
+pub fn level(p: &mut Project, i: usize, v: usize, tolerance: f32) {
+    let mut best = None;
+    for (j, s) in p.streams.iter().enumerate() {
+        if s.to.is_none() || (s.from != i && s.to != Some(i)) {
+            continue;
+        }
+        let points = route(p, j, v);
+        let dy = points.last().unwrap().y - points[0].y;
+        if dy.abs() <= tolerance && best.is_none_or(|d: f32| dy.abs() < d.abs()) {
+            best = Some(if s.from == i { dy } else { -dy });
+        }
+    }
+    if let Some(dy) = best {
+        p.units[i].pos[v][1] += dy;
+    }
+}
+#[test]
+fn snaps_nearby_ports_only() {
+    let mut p = Project::example();
+    p.units[3].pos[2][1] += 8.;
+    level(&mut p, 3, 2, 12.);
+    assert_eq!(p.units[3].pos[2][1], 250.);
+    p.units[3].pos[2][1] += 35.;
+    level(&mut p, 3, 2, 12.);
+    assert_eq!(p.units[3].pos[2][1], 285.);
+    assert_eq!(p.streams[2].pipe.rise, 0.);
 }
