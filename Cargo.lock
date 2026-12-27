@@ -4,13 +4,15 @@ version = 4
 
 [[package]]
 name = "OpenFLOSIM"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
+ "epaint_default_fonts",
  "rfd",
  "serde",
  "serde_json",
  "tempfile",
+ "ttf-parser",
 ]
 
 [[package]]

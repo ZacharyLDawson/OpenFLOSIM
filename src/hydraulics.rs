@@ -31,22 +31,20 @@ fn pipe(data: Data, w: Mix, m: f64, p: Pipe) -> (f64, f64) {
         v,
     )
 }
+fn invalid(a: Pipe) -> bool {
+    a.diameter <= 0.
+        || a.length < 0.
+        || a.roughness < 0.
+        || a.roughness >= a.diameter
+        || a.rise.abs() > a.length
+}
 pub fn specify_flows(p: &Project, r: &mut Solution) {
     for (j, s) in p.streams.iter().enumerate() {
-        let a = s.pipe;
-        if a.diameter <= 0.
-            || a.length < 0.
-            || a.roughness < 0.
-            || a.roughness >= a.diameter
-            || a.rise.abs() > a.length
-        {
+        if invalid(s.pipe) {
             r.issue(vec![Item::Stream(j)],"Check pipe dimensions. Length must cover elevation and roughness must be smaller than bore.",true);
         }
     }
-    if !r.issues.is_empty() {
-        return;
-    }
-    for (i, u) in p.units.iter().enumerate() {
+    'outlets: for (i, u) in p.units.iter().enumerate() {
         if u.kind != Kind::Outlet {
             continue;
         }
@@ -67,7 +65,10 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
                     "Pressure-driven flow needs a single path from feed to outlet.",
                     true,
                 );
-                return;
+                continue 'outlets;
+            }
+            if invalid(p.streams[ins[0]].pipe) {
+                continue 'outlets;
             }
             chain.push(ins[0]);
             index = p.streams[ins[0]].from;
@@ -116,10 +117,11 @@ pub fn specify_flows(p: &Project, r: &mut Solution) {
     }
 }
 pub fn calculate(p: &Project, r: &mut Solution) {
+    let mut blocked: Vec<_> = p.streams.iter().map(|s| invalid(s.pipe)).collect();
     for _ in 0..p.streams.len() {
         let mut progress = false;
         for (j, s) in p.streams.iter().enumerate() {
-            if r.states[j].pressure.is_some() {
+            if blocked[j] || r.states[j].pressure.is_some() {
                 continue;
             }
             let u = &p.units[s.from];
@@ -156,7 +158,8 @@ pub fn calculate(p: &Project, r: &mut Solution) {
                 x.velocity = 0.;
                 x.loss = 0.;
                 r.issue(vec![Item::Stream(j),Item::Unit(s.from)],"Invalid absolute pressure or pump input. Check bore, flow, elevation and pressure settings. Mass and thermal results remain available.",true);
-                return;
+                blocked[j] = true;
+                continue;
             }
             progress = true;
         }
@@ -223,4 +226,23 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn bad_pipe_is_local() {
+    let mut p = Project::default();
+    for i in 0..2 {
+        let a = p.add(Kind::Feed, [0.; 2]);
+        let b = p.add(Kind::Outlet, [0.; 2]);
+        p.connect(a, Some(b), [0.; 2]);
+        p.streams[i].mass = Some(1.);
+        p.streams[i].temp = Some(20.);
+    }
+    p.streams[0].pipe.diameter = 0.;
+    p.streams[1].mass = None;
+    p.units[3].spec.target = Some(145.);
+    let r = solve(&p);
+    assert!(!r.failed(), "{r:?}");
+    assert!(r.states[0].pressure.is_none());
+    assert!(close(r.states[1].pressure.unwrap(), 145.));
 }

@@ -13,34 +13,15 @@ use std::{
 };
 
 fn app_icon() -> IconData {
-    let mut rgba = Vec::with_capacity(32 * 32 * 4);
-    for y in 0_i32..32 {
-        for x in 0_i32..32 {
-            let pipe = (x <= 10 && ((y - 9).abs() <= 1 || (y - 23).abs() <= 1))
-                || (x >= 20 && (y - 16).abs() <= 1);
-            let mixer = (9..=24).contains(&x) && (y - 16).abs() * 3 <= (24 - x) * 2;
-            let color = if pipe || mixer {
-                Color32::WHITE
-            } else if x + y > 39 {
-                TEAL
-            } else {
-                BLUE
-            };
-            rgba.extend_from_slice(&color.to_array());
-        }
-    }
-    IconData {
-        rgba,
-        width: 32,
-        height: 32,
-    }
+    eframe::icon_data::from_png_bytes(include_bytes!("../app_icon.png")).expect("app icon")
 }
+
 fn main() -> eframe::Result {
     let viewport = ViewportBuilder::default()
         .with_icon(app_icon())
         .with_inner_size([1310., 840.])
         .with_min_inner_size([980., 660.])
-        .with_title("OpenFLOSIM");
+        .with_title(concat!("OpenFLOSIM   v", env!("CARGO_PKG_VERSION")));
     eframe::run_native(
         "OpenFLOSIM",
         eframe::NativeOptions {
@@ -125,8 +106,8 @@ struct App {
     calc: bool,
     search: String,
     pending: Option<Action>,
-    undo: Vec<Vec<u8>>,
-    redo: Vec<Vec<u8>>,
+    undo: Vec<Project>,
+    redo: Vec<Project>,
     editing: bool,
 }
 #[derive(Clone, Copy)]
@@ -203,7 +184,8 @@ impl App {
             self.scale,
         )
     }
-    fn start(&mut self, p: Project, path: Option<PathBuf>) {
+    fn start(&mut self, mut p: Project, path: Option<PathBuf>) {
+        sync_geometry(&mut p, 0);
         *self = Self {
             p,
             path,
@@ -289,7 +271,7 @@ impl App {
                 ui.horizontal_top(|ui| {
                     ui.allocate_ui_with_layout(vec2(277., 390.), Layout::top_down(Align::Min), |ui| {
                         ui.set_width(251.);
-                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol"].iter().enumerate() {
+                        for (i, t) in ["New flowsheet", "Open project…", "Example   /   Water mixer","Example   /   Pump and valve","Example   /   Distillation","Worksheet   /   Methanol","Example   /   Recycle & purge"].iter().enumerate() {
                             if ui
                                 .add_sized(
                                     [251., 39.],
@@ -305,7 +287,7 @@ impl App {
                                         }
                                     }
                                     _ => {
-                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),_=>Project::example()}, None);
+                                        self.start(match i{3=>Project::pump_example(),4=>Project::column_example(),5=>Project::worksheet(),6=>Project::loop_example(),_=>Project::example()}, None);
                                         self.selected = Some(Item::Unit(if i==2{2}else{1}));
                                         self.run(true);
                                     }
@@ -978,8 +960,8 @@ impl App {
             (&mut self.undo, &mut self.redo)
         };
         if let Some(data) = src.pop() {
-            dst.push(serde_json::to_vec(&self.p).unwrap());
-            self.p = serde_json::from_slice(&data).unwrap();
+            dst.push(self.p.clone());
+            self.p = data;
             self.restored = true;
             self.wire = None;
             self.editing = false;
@@ -1053,7 +1035,7 @@ impl eframe::App for App {
             self.save(false);
         }
         let previous_settings = self.settings();
-        let before = serde_json::to_vec(&self.p).unwrap();
+        let before = self.p.clone();
         self.restored = false;
         if !ctx.wants_keyboard_input() {
             if ctx.input_mut(|i| {
@@ -1090,7 +1072,8 @@ impl eframe::App for App {
         self.inspector(ctx);
         self.canvas(ctx);
         self.fluid_data(ctx);
-        if serde_json::to_vec(&self.p).unwrap() != before {
+        if self.p != before {
+            sync_geometry(&mut self.p, self.view);
             if !self.editing {
                 self.undo.push(before);
                 if self.undo.len() > 100 {
@@ -1122,7 +1105,7 @@ mod tests {
         app.start(Project::worksheet(), None);
         app.run(true);
         let old = app.r.states[1].mix.unwrap();
-        app.undo.push(serde_json::to_vec(&app.p).unwrap());
+        app.undo.push(app.p.clone());
         app.select(Item::Unit(1));
         app.remove();
         assert_eq!(app.p.units[1].detached.as_ref().unwrap().mix, old);

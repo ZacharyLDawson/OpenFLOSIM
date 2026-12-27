@@ -437,32 +437,47 @@ impl App {
             .frame(Frame::new().fill(PALE).inner_margin(6))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("OpenFLOSIM").size(17.).strong().color(BLUE));
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    ui.spacing_mut().interact_size.y = 30.;
+                    ui.label(
+                        RichText::new(concat!("OpenFLOSIM  v", env!("CARGO_PKG_VERSION")))
+                            .size(16.)
+                            .strong()
+                            .color(BLUE),
+                    );
                     ui.separator();
-                    if ui.button("Save").clicked() {
-                        self.save(false);
-                    }
-                    if ui
-                        .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
-                        .clicked()
+                    for (i, (label, enabled)) in [
+                        ("Save", true),
+                        ("Undo", !self.undo.is_empty()),
+                        ("Redo", !self.redo.is_empty()),
+                        ("▶  Run", true),
+                        ("■  Stop", self.running),
+                    ]
+                    .into_iter()
+                    .enumerate()
                     {
-                        self.restore(false);
-                    }
-                    if ui
-                        .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
-                        .clicked()
-                    {
-                        self.restore(true);
-                    }
-                    ui.separator();
-                    if button(ui, "▶ Run", TEAL) {
-                        self.run(true);
-                    }
-                    if ui
-                        .add_enabled(self.running, Button::new("■ Stop"))
-                        .clicked()
-                    {
-                        self.running = false;
+                        if i == 3 {
+                            ui.separator();
+                        }
+                        let active = i == 3;
+                        let b = Button::new(RichText::new(label).size(15.).color(if active {
+                            Color32::WHITE
+                        } else {
+                            INK
+                        }))
+                        .min_size(vec2(72., 30.))
+                        .fill(if active { TEAL } else { Color32::WHITE })
+                        .stroke(Stroke::new(1_f32, if active { TEAL } else { LINE }));
+                        if ui.add_enabled(enabled, b).clicked() {
+                            match i {
+                                0 => {
+                                    self.save(false);
+                                }
+                                1 | 2 => self.restore(i == 2),
+                                3 => self.run(true),
+                                _ => self.running = false,
+                            }
+                        }
                     }
                     ui.checkbox(&mut self.p.mass_only, "Mass balance only")
                         .on_hover_text(
@@ -474,7 +489,9 @@ impl App {
                         if self.dirty { " *" } else { "" }
                     ));
                 });
+                ui.add_space(3.);
                 ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().button_padding = vec2(8., 4.);
                     ui.spacing_mut().item_spacing.x = 3.;
                     for (i, t) in TABS.iter().enumerate() {
                         let selected = i == self.ribbon.tab;
@@ -483,7 +500,7 @@ impl App {
                         } else if selected {
                             Color32::WHITE
                         } else {
-                            Color32::TRANSPARENT
+                            Color32::from_rgb(241, 246, 251)
                         };
                         if ui
                             .add(
@@ -493,11 +510,11 @@ impl App {
                                     INK
                                 }))
                                 .fill(fill)
-                                .stroke(if selected {
-                                    Stroke::new(1_f32, LINE)
-                                } else {
-                                    Stroke::NONE
-                                }),
+                                .min_size(vec2(48., 28.))
+                                .stroke(Stroke::new(
+                                    1_f32,
+                                    if selected || i == 0 { BLUE } else { LINE },
+                                )),
                             )
                             .clicked()
                         {

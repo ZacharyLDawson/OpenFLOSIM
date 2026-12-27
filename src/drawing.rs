@@ -218,6 +218,15 @@ impl Drawing {
         }
     }
 }
+pub fn sync_geometry(p: &mut Project, v: usize) {
+    for u in &mut p.units {
+        u.pos = [u.pos[v]; 3];
+    }
+    for s in &mut p.streams {
+        s.bend = [s.bend[v]; 3];
+        s.end = [s.end[v]; 3];
+    }
+}
 pub fn port(p: &Project, i: usize, v: usize, out: bool) -> Pos2 {
     Pos2::from(p.units[i].pos[v]) + vec2(if out { 42. } else { -42. }, 0.)
 }
@@ -242,7 +251,11 @@ pub fn route(p: &Project, j: usize, v: usize) -> Vec<Pos2> {
         b.y += 36. * (index as f32 / (ins.len() - 1) as f32 - 0.5);
     }
     if b.x < a.x + 36. {
-        let y = a.y.min(b.y) - 78.;
+        let y = if s.role == LineRole::Recycle {
+            p.units.iter().map(|u| u.pos[v][1]).fold(a.y, f32::min) - 88.
+        } else {
+            a.y.min(b.y) - 78.
+        };
         return vec![
             a,
             a + vec2(16., 0.),
@@ -293,14 +306,25 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         let path = route(p, j, v);
         let a = path[0];
         let b = *path.last().unwrap();
-        let c = if s.to.is_some() { INK } else { BLUE };
+        let c = if s.to.is_none() {
+            BLUE
+        } else {
+            match s.role {
+                LineRole::Process => INK,
+                LineRole::Recycle => TEAL,
+                LineRole::Purge => Color32::from_rgb(162, 77, 12),
+                LineRole::Bypass => Color32::from_rgb(102, 65, 159),
+            }
+        };
         d.line(path.clone(), c, 1.8);
         if s.to.is_some() {
             d.area(vec![b, b + vec2(-9., -4.), b + vec2(-9., 4.)], c, c);
         }
         let two_products = p.units[s.from].kind.products() == 2;
         let near_source = two_products && (b.y - a.y).abs() < 80.;
-        let mid = if a.y == b.y && path.len() == 4 {
+        let mid = if path.len() == 6 {
+            path[2].lerp(path[3], 0.5)
+        } else if a.y == b.y && path.len() == 4 {
             a.lerp(b, 0.5)
         } else if two_products && !near_source && path.len() == 4 && b.x - path[2].x >= 100. {
             path[2].lerp(b, 0.5)
@@ -326,7 +350,12 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         } else {
             14.
         };
-        d.text(mid - vec2(0., height), title, 13., INK);
+        let title = if s.role == LineRole::Process {
+            title
+        } else {
+            format!("{title} · {:?}", s.role)
+        };
+        d.text(mid - vec2(0., height), title, 13., c);
         if v == 2 {
             d.instrumentation(s, mid);
             if s.pipe.rise != 0. {
@@ -411,7 +440,18 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
             v == 1,
             if u.kind == Kind::Feed { TEAL } else { INK },
         );
-        d.text(a + vec2(0., 54.), &u.tag, 15., INK);
+        let offset = if v == 1 {
+            vec2(0., 37.)
+        } else {
+            match u.kind {
+                Kind::Feed | Kind::Outlet => vec2(-6., 27.),
+                Kind::Valve => vec2(0., 30.),
+                Kind::Filter | Kind::HeatExchanger => vec2(0., 41.),
+                Kind::Pump | Kind::Splitter => vec2(0., 45.),
+                _ => vec2(0., 50.),
+            }
+        };
+        d.text(a + offset, &u.tag, 15., INK);
     }
     d
 }

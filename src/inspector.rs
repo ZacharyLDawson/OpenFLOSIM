@@ -421,6 +421,15 @@ impl App {
                         self.r.states.get(j).copied().unwrap_or_default()
                     };
                     heading(ui, &format!("Stream   /   {}", s.tag));
+                    ComboBox::from_label("Line type").selected_text(format!("{:?}",s.role)).show_ui(ui,|ui|{
+ for role in [LineRole::Process,LineRole::Recycle,LineRole::Purge,LineRole::Bypass]{ui.selectable_value(&mut s.role,role,format!("{role:?}"));}
+ });
+ match s.role {
+ LineRole::Recycle=>{ui.weak("Return to an upstream mixer. Leave return flow and temperature calculated.");},
+ LineRole::Purge=>{ui.weak("Route a splitter branch to an outlet. Set the fraction on the splitter.");},
+ LineRole::Bypass=>{ui.weak("Route a splitter branch around equipment to a mixer.");},
+ _=>{}
+ }
                     field(ui, "Flow", &mut s.mass, state.mass, &mut s.hourly,None, ["kg/s", "kg/h"], 3600., 0.);
                     if !self.p.mass_only{field(ui, "Temperature", &mut s.temp, state.temp, &mut s.fahrenheit,Some(&mut s.kelvin), ["°C", "°F"], 1.8, 32.);}
                     if !self.p.mass_only{if let Some(kpa)=state.pressure{

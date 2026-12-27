@@ -1,4 +1,13 @@
 mod hydraulics;
+mod recycle;
+#[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum LineRole {
+    #[default]
+    Process,
+    Recycle,
+    Purge,
+    Bypass,
+}
 use serde::{Deserialize, Serialize};
 
 pub const LENGTH_UNITS: [&str; 5] = ["m", "mm", "cm", "ft", "in"];
@@ -33,7 +42,7 @@ mix_reader!(recoveries, 0.5);
 mix_reader!(capacities, CP[3]);
 mix_reader!(densities, 787.);
 mix_reader!(viscosities, 0.54);
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Copy, Serialize, Deserialize)]
 pub struct ProductSpec {
     pub component: usize,
     pub purity: f64,
@@ -49,9 +58,6 @@ impl Default for ProductSpec {
     }
 }
 
-pub fn capacity(w: Mix) -> f64 {
-    (0..4).map(|i| w[i] * CP[i]).sum()
-}
 pub fn convert(w: Mix, to_moles: bool) -> Mix {
     let a: Mix = std::array::from_fn(|i| if to_moles { w[i] / MW[i] } else { w[i] * MW[i] });
     let sum = a.iter().sum::<f64>();
@@ -115,7 +121,7 @@ impl Kind {
     }
 }
 pub type Point = [f32; 2];
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Unit {
     #[serde(default)]
     pub detached: Option<Stream>,
@@ -128,7 +134,7 @@ pub struct Unit {
     pub pos: [Point; 3],
     pub duty: f64,
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Copy, Serialize, Deserialize)]
 pub struct Pipe {
     #[serde(default = "pipe_units")]
     pub units: [usize; 4],
@@ -148,8 +154,10 @@ impl Default for Pipe {
         }
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Stream {
+    #[serde(default)]
+    pub role: LineRole,
     #[serde(default)]
     pub kelvin: bool,
     #[serde(default)]
@@ -175,7 +183,7 @@ pub struct Stream {
     pub fahrenheit: bool,
     pub mole: bool,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Spec {
     #[serde(default)]
     pub product: Option<ProductSpec>,
@@ -200,7 +208,7 @@ impl Default for Spec {
         }
     }
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Copy, Serialize, Deserialize)]
 pub struct Data {
     #[serde(deserialize_with = "capacities")]
     pub cp: Mix,
@@ -229,14 +237,14 @@ impl Data {
         (0..4).map(|k| w[k] * self.cp[k]).sum()
     }
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Serialize, Deserialize)]
 pub struct Note {
     pub view: usize,
     pub pos: Point,
     pub text: String,
     pub leader: bool,
 }
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(PartialEq, Clone, Default, Serialize, Deserialize)]
 pub struct Project {
     #[serde(default)]
     pub mass_only: bool,
@@ -285,6 +293,7 @@ impl Project {
         let lower = self.units[from].kind.products() == 2
             && self.streams.iter().any(|s| s.from == from && !s.lower);
         self.streams.push(Stream {
+            role: LineRole::Process,
             kelvin: false,
             lower,
             valve: String::new(),
@@ -495,6 +504,16 @@ fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-8 * a.abs().max(b.abs()).max(1.)
 }
 pub fn solve(p: &Project) -> Solution {
+    if p.valid()
+        && p.streams
+            .iter()
+            .any(|s| s.role == LineRole::Recycle && s.to.is_some())
+    {
+        return recycle::iterate(p);
+    }
+    forward(p)
+}
+fn forward(p: &Project) -> Solution {
     use Item::*;
     let mut r = Solution::default();
     if !p.valid() {
@@ -790,7 +809,7 @@ pub fn solve(p: &Project) -> Solution {
     if let Some(j) = r.states.iter().position(|x| x.mix.is_none()) {
         r.issue(
             vec![Stream(j)],
-            "Break the recycle loop to determine composition.",
+            "Set the returning stream’s line type to Recycle.",
             false,
         );
         return r;
@@ -804,9 +823,7 @@ pub fn solve(p: &Project) -> Solution {
         }
         return r;
     }
-    if !r.issues.iter().any(|i| i.warning) {
-        hydraulics::calculate(p, &mut r);
-    }
+    hydraulics::calculate(p, &mut r);
     if r.failed() {
         return r;
     }
