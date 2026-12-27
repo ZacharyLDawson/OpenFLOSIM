@@ -294,8 +294,12 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         if s.to.is_some() {
             d.area(vec![b, b + vec2(-9., -4.), b + vec2(-9., 4.)], c, c);
         }
+        let two_products = p.units[s.from].kind.products() == 2;
+        let near_source = two_products && (b.y - a.y).abs() < 80.;
         let mid = if a.y == b.y && path.len() == 4 {
             a.lerp(b, 0.5)
+        } else if two_products && !near_source && path.len() == 4 && b.x - path[2].x >= 100. {
+            path[2].lerp(b, 0.5)
         } else {
             a.lerp(path[1], 0.5)
         };
@@ -337,8 +341,13 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
                 state.temp.map(|x| temperature(s, x)),
             ];
             if s.pin {
-                let center = mid - vec2(0., 78.);
-                d.line(vec![mid - vec2(0., 24.), mid - vec2(0., 40.)], LINE, 1.);
+                let dir = if s.lower { 1. } else { -1. };
+                let center = mid + vec2(0., dir * 78.);
+                d.line(
+                    vec![mid + vec2(0., dir * 24.), mid + vec2(0., dir * 40.)],
+                    LINE,
+                    1.,
+                );
                 d.rect(
                     Rect::from_center_size(center, vec2(170., 76.)),
                     Color32::WHITE,
@@ -366,7 +375,12 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
             } else if labels {
                 for (k, t) in values.iter().enumerate() {
                     if let Some(t) = t {
-                        d.text(mid + vec2(0., 16. + 19. * k as f32), t, 13., TEAL);
+                        let dy = if two_products && !s.lower && mid.y == a.y {
+                            -52. + 19. * k as f32
+                        } else {
+                            16. + 19. * k as f32
+                        };
+                        d.text(mid + vec2(0., dy), t, 13., TEAL);
                     }
                 }
             }
@@ -457,6 +471,18 @@ pub fn level(p: &mut Project, i: usize, v: usize, tolerance: f32) {
     }
     if let Some(dy) = best {
         p.units[i].pos[v][1] += dy;
+    }
+}
+#[test]
+fn column_labels_clear_product_lines() {
+    let p = Project::column_example();
+    let drawing = diagram(&p, &solve(&p), 0, true);
+    for mark in drawing.0 {
+        if let Mark::Label(pos, text, ..) = mark {
+            if text.ends_with("kg/s") && pos.x > 400. {
+                assert!((pos.y - 240.).abs() > 50.);
+            }
+        }
     }
 }
 #[test]
