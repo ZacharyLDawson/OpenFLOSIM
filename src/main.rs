@@ -9,6 +9,14 @@ mod materials;
 mod pdf;
 mod ribbon;
 mod studies;
+mod workbench;
+mod ui {
+    #[cfg(feature = "ui-check")]
+    pub mod check;
+    pub mod theme;
+}
+use ui::theme::{self, *};
+use workbench::{LayoutState, Pane};
 
 use drawing::*;
 use eframe::egui::*;
@@ -26,56 +34,43 @@ fn app_icon() -> IconData {
 fn main() -> eframe::Result {
     let viewport = ViewportBuilder::default()
         .with_icon(app_icon())
-        .with_inner_size([1310., 840.])
+        .with_inner_size([1280., 720.])
         .with_min_inner_size([980., 660.])
         .with_title(concat!("OpenFLOSIM   v", env!("CARGO_PKG_VERSION")));
+    #[cfg(feature = "ui-check")]
+    let viewport = if let Some(size) = ui::check::size() {
+        viewport
+            .with_decorations(false)
+            .with_inner_size(size)
+            .with_position([0., 0.])
+    } else {
+        viewport
+    };
     eframe::run_native(
         "OpenFLOSIM",
         eframe::NativeOptions {
             viewport,
+            // Keep at most one queued frame during resize and disclosure animations.
+            // AutoNoVsync prefers mailbox and falls back on unsupported devices.
+            wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+                surface: eframe::egui_wgpu::SurfaceConfig {
+                    present_mode: eframe::wgpu::PresentMode::AutoNoVsync,
+                    ..eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY
+                },
+                ..Default::default()
+            },
             ..Default::default()
         },
         Box::new(|cc| {
-            if let Ok(bytes) = std::fs::read(
-                PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
-                    .join("Fonts/segoeui.ttf"),
-            ) {
-                let mut fonts = FontDefinitions::default();
-                fonts
-                    .font_data
-                    .insert("Segoe UI".into(), FontData::from_owned(bytes).into());
-                fonts
-                    .families
-                    .get_mut(&FontFamily::Proportional)
-                    .unwrap()
-                    .insert(0, "Segoe UI".into());
-                cc.egui_ctx.set_fonts(fonts);
-            }
-            let mut style = Style::default();
-            for key in [TextStyle::Body, TextStyle::Button, TextStyle::Monospace] {
-                style.text_styles.get_mut(&key).unwrap().size = 15.;
-            }
-            style.text_styles.get_mut(&TextStyle::Small).unwrap().size = 13.;
-            style.visuals = Visuals::light();
-            style.visuals.override_text_color = Some(INK);
-            style.visuals.panel_fill = Color32::from_rgb(248, 250, 252);
-            style.visuals.window_fill = Color32::WHITE;
-            style.visuals.selection.bg_fill = Color32::from_rgb(201, 225, 248);
-            style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(237, 242, 247);
-            style.visuals.widgets.inactive.bg_stroke = Stroke::new(1_f32, LINE);
-            style.spacing.interact_size = vec2(40., 24.);
-            style.spacing.item_spacing = vec2(6., 5.);
-            for widgets in [
-                &mut style.visuals.widgets.inactive,
-                &mut style.visuals.widgets.hovered,
-                &mut style.visuals.widgets.active,
-            ] {
-                widgets.corner_radius = CornerRadius::same(2);
-            }
-            cc.egui_ctx.set_global_style(style);
-            cc.egui_ctx
-                .send_viewport_cmd(ViewportCommand::SetTheme(SystemTheme::Light));
+            theme::install(&cc.egui_ctx);
             let mut app = App::default();
+            #[cfg(feature = "ui-check")]
+            if ui::check::size().is_some() {
+                app.start(Project::air_example(), None);
+                app.run(true);
+                app.snapshot.clone_from(&app.p);
+                return Ok(Box::new(app));
+            }
             if let Some(arg) = std::env::args_os().nth(1) {
                 app.open(arg.into());
             }
@@ -85,6 +80,8 @@ fn main() -> eframe::Result {
 }
 #[derive(Default)]
 struct App {
+    #[cfg(feature = "ui-check")]
+    probe: ui::check::Check,
     dynamics: dynamics::Panel,
     advanced: bool,
     studies: studies::Panel,
@@ -109,7 +106,7 @@ struct App {
     wire: Option<Drag>,
     view: usize,
     fluids: bool,
-    floating: bool,
+    dock: LayoutState,
     materials: materials::Panel,
     grid: bool,
     scale: bool,
@@ -118,7 +115,7 @@ struct App {
     focus: Option<Item>,
     no_level: bool,
     threshold: f32,
-    workbook: bool,
+
     fit: bool,
     origin: Vec2,
     z: f32,
@@ -126,7 +123,7 @@ struct App {
     notice: String,
     stamp: String,
     history: Vec<String>,
-    past: bool,
+
     calc: bool,
     search: String,
     pending: Option<Action>,
@@ -150,24 +147,34 @@ enum Action {
 }
 fn heading(ui: &mut Ui, t: &str) {
     ui.add_space(4.);
-    ui.label(RichText::new(t).size(14.).strong().color(BLUE));
+    ui.label(theme::title(t));
     ui.separator();
 }
 fn button(ui: &mut Ui, t: &str, c: Color32) -> bool {
     ui.add(
-        Button::new(RichText::new(t).strong().color(Color32::WHITE))
+        Button::new(RichText::new(t).strong().color(CANVAS))
             .fill(c)
             .min_size(vec2(68., 28.)),
     )
     .clicked()
 }
 fn recent_path() -> PathBuf {
-    let folder = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("OpenFLOSIM");
-    let _ = std::fs::create_dir_all(&folder);
-    folder.join("recent.json")
+    static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
+        #[cfg(feature = "ui-check")]
+        if ui::check::size().is_some() {
+            return std::env::current_exe()
+                .unwrap()
+                .with_file_name("recent.json");
+        }
+        let folder = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("OpenFLOSIM");
+        let _ = std::fs::create_dir_all(&folder);
+        folder.join("recent.json")
+    })
+    .clone()
 }
 fn recent() -> Vec<PathBuf> {
     std::fs::read(recent_path())
@@ -293,7 +300,7 @@ impl App {
         }
     }
     fn home(&mut self, root: &mut Ui) {
-        CentralPanel::default().frame(Frame::new().fill(Color32::WHITE)).show(root, |ui| {
+        CentralPanel::default().frame(Frame::new().fill(CHROME)).show(root, |ui| {
             let rect = ui.max_rect();
             let offset = (rect.width() - 1030.).max(40.) / 2.;
             ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rect.width(), 6.)), 0., BLUE);
@@ -311,7 +318,7 @@ impl App {
                             if ui
                                 .add_sized(
                                     [251., 34.],
-                                    Button::new(RichText::new(*t).size(15.).color(if i == 0 { Color32::WHITE } else { INK })).fill(if i == 0 { BLUE } else { PALE }),
+                                    Button::new(RichText::new(*t).size(15.).color(if i == 0 { Color32::WHITE } else { INK })).fill(if i == 0 { BUTTON } else { PALE }),
                                 )
                                 .clicked()
                             {
@@ -386,7 +393,7 @@ impl App {
         if live {
             self.paused = false;
         }
-        self.past = false;
+
         self.notice.clear();
 
         // Retain the last solved composition even if an edit later opens the graph.
@@ -423,6 +430,9 @@ impl App {
         self.ribbon.active_note = None;
         self.ribbon.placing_note = false;
         self.selected = Some(item);
+        if self.dock.full.is_none() || self.dock.full == Some(Pane::Project) {
+            self.dock.reveal = Some(Pane::Properties);
+        }
         self.calc = false;
         self.place = None;
     }
@@ -498,162 +508,162 @@ impl App {
         }
         self.drag = None;
     }
-    fn left(&mut self, root: &mut Ui) {
+    fn palette(&mut self, ui: &mut Ui) {
         let expanded = self.advanced || self.view == 2;
-        let width = if expanded { 237. } else { 195. };
-        Panel::left("tree").exact_size(width).show(root, |ui| {
-            heading(ui, "Equipment");
-            let kinds = [
-                Kind::Feed,
-                Kind::Mixer,
-                Kind::Tank,
-                Kind::HeatExchanger,
-                Kind::Pump,
-                Kind::Compressor,
-                Kind::Reactor,
-                Kind::Valve,
-                Kind::Filter,
-                Kind::Splitter,
-                Kind::Separator,
-                Kind::Column,
-                Kind::Outlet,
-            ];
-            if expanded {
-                ui.add(
-                    TextEdit::singleline(&mut self.equipment_search)
-                        .desired_width(ui.available_width())
-                        .hint_text("Search equipment…"),
-                );
-                let label = self
-                    .equipment_family
-                    .map(Kind::label)
-                    .unwrap_or_else(|| "All equipment".to_owned());
-                ComboBox::from_id_salt("equipment_family")
-                    .width(ui.available_width())
-                    .selected_text(label)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.equipment_family, None, "All equipment");
-                        for k in kinds {
-                            if !Variant::choices(k).is_empty() {
-                                ui.selectable_value(&mut self.equipment_family, Some(k), k.label());
-                            }
+        let kinds = [
+            Kind::Feed,
+            Kind::Mixer,
+            Kind::Tank,
+            Kind::HeatExchanger,
+            Kind::Pump,
+            Kind::Compressor,
+            Kind::Reactor,
+            Kind::Valve,
+            Kind::Filter,
+            Kind::Splitter,
+            Kind::Separator,
+            Kind::Column,
+            Kind::Outlet,
+        ];
+        ui.add(
+            TextEdit::singleline(&mut self.equipment_search)
+                .desired_width(ui.available_width())
+                .hint_text("Search equipment…"),
+        );
+        if expanded {
+            let label = self
+                .equipment_family
+                .map(Kind::label)
+                .unwrap_or_else(|| "All equipment".to_owned());
+            ComboBox::from_id_salt("equipment_family")
+                .width(ui.available_width())
+                .selected_text(label)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.equipment_family, None, "All equipment");
+                    for k in kinds {
+                        if !Variant::choices(k).is_empty() {
+                            ui.selectable_value(&mut self.equipment_family, Some(k), k.label());
                         }
-                    });
-            }
-            let query = self.equipment_search.trim().to_lowercase();
-            ScrollArea::vertical()
-                .id_salt("palette")
-                .max_height((ui.available_height() * 0.60).max(110.))
-                .show(ui, |ui| {
-                    let mut rows = 0;
-                    let basics = kinds.map(|kind| (kind, Variant::Standard));
-                    let variants = kinds.into_iter().flat_map(|kind| {
-                        Variant::choices(kind)
-                            .iter()
-                            .map(move |&variant| (kind, variant))
-                    });
-                    for (k, variant) in basics.into_iter().chain(variants) {
-                        if !expanded && variant != Variant::Standard {
-                            continue;
-                        }
-                        let label = variant.label(k);
-                        if expanded
-                            && (self.equipment_family.is_some_and(|family| family != k)
-                                || !(label.to_lowercase().contains(&query)
-                                    || k.label().to_lowercase().contains(&query)))
-                        {
-                            continue;
-                        }
-                        rows += 1;
-                        let active = self.place == Some(k) && self.place_variant == variant;
-                        let (r, resp) = ui.allocate_exact_size(
-                            vec2(ui.available_width(), if expanded { 26. } else { 22. }),
-                            Sense::click(),
-                        );
-                        if resp.hovered() || active {
-                            ui.painter()
-                                .rect_filled(r, 2., Color32::from_rgb(213, 232, 248));
-                        }
-                        let mut icon = Drawing::default();
-                        icon.equipment_symbol(k, variant, Pos2::ZERO, false, INK);
-                        icon.paint(
-                            ui.painter(),
-                            r.left_center() + vec2(22., 0.),
-                            if expanded { 0.34 } else { 0.29 },
-                        );
-                        let font = if label.len() > 22 { 12. } else { 14. };
-                        ui.painter().text(
-                            r.left_center() + vec2(46., 0.),
-                            Align2::LEFT_CENTER,
-                            &label,
-                            FontId::proportional(font),
-                            INK,
-                        );
-                        if resp
-                            .on_hover_text(format!("{label}  ·  {} model", k.label()))
-                            .clicked()
-                        {
-                            self.wire = None;
-                            self.ribbon.placing_note = false;
-                            self.place = if active { None } else { Some(k) };
-                            self.place_variant = variant;
-                        }
-                    }
-                    if rows == 0 {
-                        ui.weak("No matches in this group.");
                     }
                 });
-            ui.separator();
-            if ui.button("Pipe defaults…").clicked() {
-                self.selected = None;
-                self.ribbon.active_note = None;
-                self.place = None;
-            }
-            heading(ui, "Project");
-            ScrollArea::vertical().show(ui, |ui| {
+        }
+        let query = self.equipment_search.trim().to_lowercase();
+        ScrollArea::vertical()
+            .id_salt("palette")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut rows = 0;
+                let basics = kinds.map(|kind| (kind, Variant::Standard));
+                let variants = kinds.into_iter().flat_map(|kind| {
+                    Variant::choices(kind)
+                        .iter()
+                        .map(move |&variant| (kind, variant))
+                });
+                for (k, variant) in basics.into_iter().chain(variants) {
+                    if !expanded && query.is_empty() && variant != Variant::Standard {
+                        continue;
+                    }
+                    let label = variant.label(k);
+                    if (expanded && self.equipment_family.is_some_and(|family| family != k))
+                        || !(label.to_lowercase().contains(&query)
+                            || k.label().to_lowercase().contains(&query))
+                    {
+                        continue;
+                    }
+                    rows += 1;
+                    let active = self.place == Some(k) && self.place_variant == variant;
+                    let (r, resp) = ui.allocate_exact_size(
+                        vec2(ui.available_width(), if expanded { 26. } else { 22. }),
+                        Sense::click(),
+                    );
+                    if resp.hovered() || active {
+                        ui.painter().rect_filled(r, 2., ACTIVE);
+                    }
+                    if !ui.is_rect_visible(r) {
+                        continue;
+                    }
+                    let mut icon = Drawing::default();
+                    icon.equipment_symbol(k, variant, Pos2::ZERO, false, INK);
+                    icon.paint(
+                        ui.painter(),
+                        r.left_center() + vec2(22., 0.),
+                        if expanded { 0.34 } else { 0.29 },
+                    );
+                    let font = if label.len() > 22 { 12. } else { 14. };
+                    ui.painter().text(
+                        r.left_center() + vec2(46., 0.),
+                        Align2::LEFT_CENTER,
+                        &label,
+                        FontId::proportional(font),
+                        INK,
+                    );
+                    if resp
+                        .on_hover_text(format!("{label}  ·  {} model", k.label()))
+                        .clicked()
+                    {
+                        self.wire = None;
+                        self.ribbon.placing_note = false;
+                        self.place = if active { None } else { Some(k) };
+                        self.place_variant = variant;
+                        if self.dock.full == Some(Pane::Equipment) && !active {
+                            self.dock.full = None;
+                            self.fit = true;
+                        }
+                    }
+                }
+                if rows == 0 {
+                    ui.weak("No matches in this group.");
+                }
+            });
+    }
+    fn explorer(&mut self, ui: &mut Ui) {
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
                 for (is_unit, n, name) in [
                     (true, self.p.units.len(), "Equipment"),
                     (false, self.p.streams.len(), "Streams"),
                 ] {
-                    CollapsingHeader::new(format!("{name}  ({n})"))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            for j in 0..n {
-                                let item = if is_unit {
-                                    Item::Unit(j)
-                                } else {
-                                    Item::Stream(j)
-                                };
-                                let name = self.tag(item);
-                                let label = if name.trim().is_empty() {
-                                    match item {
-                                        Item::Unit(i) => self.p.units[i].kind.label(),
-                                        Item::Stream(i) => format!("Stream {}", i + 1),
-                                    }
-                                } else {
-                                    name
-                                };
-                                let mut t = RichText::new(label);
-                                if self.r.issues.iter().any(|m| m.targets.contains(&item)) {
-                                    t = t.color(RED);
+                    let disclosure = CollapsingHeader::new(format!("{name}  ({n})"));
+                    #[cfg(feature = "ui-check")]
+                    let disclosure = disclosure.open(self.probe.disclosure);
+                    disclosure.id_salt(name).default_open(true).show(ui, |ui| {
+                        for j in 0..n {
+                            let item = if is_unit {
+                                Item::Unit(j)
+                            } else {
+                                Item::Stream(j)
+                            };
+                            let name = self.tag(item);
+                            let label = if name.trim().is_empty() {
+                                match item {
+                                    Item::Unit(i) => self.p.units[i].kind.label(),
+                                    Item::Stream(i) => format!("Stream {}", i + 1),
                                 }
-                                if ui
-                                    .add_sized(
-                                        [ui.available_width(), 25.],
-                                        Button::selectable(self.selected == Some(item), t),
-                                    )
-                                    .clicked()
-                                {
-                                    self.select(item);
-                                    if !self.no_focus {
-                                        self.focus = Some(item);
-                                    }
+                            } else {
+                                name
+                            };
+                            let mut t = RichText::new(label);
+                            if self.r.issues.iter().any(|m| m.targets.contains(&item)) {
+                                t = t.color(RED);
+                            }
+                            if ui
+                                .add(
+                                    Button::selectable(self.selected == Some(item), t)
+                                        .truncate()
+                                        .min_size(vec2(0., 23.)),
+                                )
+                                .clicked()
+                            {
+                                self.select(item);
+                                if !self.no_focus {
+                                    self.focus = Some(item);
                                 }
                             }
-                        });
+                        }
+                    });
                 }
             });
-        });
     }
     fn bottom(&mut self, root: &mut Ui) {
         Panel::bottom("status").show(root, |ui| {
@@ -664,35 +674,35 @@ impl App {
                     ("Partial solution", BLUE)
                 } else if self.running {
                     ("Live • Solved", TEAL)
-                } else if self.r.balance.is_some() || (self.p.mass_only && !self.r.states.is_empty()) {
+                } else if self.r.balance.is_some()
+                    || (self.p.mass_only && !self.r.states.is_empty())
+                {
                     ("Solved", TEAL)
                 } else {
                     ("Ready", INK)
                 };
                 ui.colored_label(c, RichText::new(t).strong());
                 ui.separator();
-                ui.label(if self.wire.is_some(){"Click an inlet or empty space to finish the pipe. Esc cancels.".into()}else if !self.notice.is_empty() {
+                ui.label(if self.wire.is_some() {
+                    "Click an inlet or empty space to finish the pipe. Esc cancels.".into()
+                } else if !self.notice.is_empty() {
                     self.notice.clone()
                 } else if let Some(k) = self.place {
-                    format!("Click to place {}   •   Esc cancels", self.place_variant.label(k))
+                    format!(
+                        "Click to place {}   •   Esc cancels",
+                        self.place_variant.label(k)
+                    )
                 } else {
-                    "Click or drag an outlet to connect   •   Wheel to zoom   •   Drag canvas to pan   •   Del to remove".into()
+                    "Wheel to zoom    ·    Drag to pan    ·    Double-click a tab to maximise"
+                        .into()
                 });
             });
         });
-        Panel::bottom("alarms").resizable(true).default_size(147.).min_size(88.).max_size(root.ctx().content_rect().height()*0.48).show(root, |ui| {
-            ui.set_min_height(ui.available_height());
-            ui.horizontal(|ui| {
-                if ui.selectable_label(!self.workbook && !self.past,format!("Results & messages  ({})",self.r.issues.len())).clicked(){self.past=false;self.workbook=false;}
-                if ui.selectable_label(self.workbook,"Stream workbook").clicked(){self.workbook=true;self.past=false;}
-                if ui.selectable_value(&mut self.past,true,"Resolved").clicked(){self.workbook=false;}
-                ui.separator();
-                if self.r.issues.is_empty(){ui.weak(format!("{} UTC",self.stamp));}
-                else{ui.weak("Time (UTC)      Severity      Source      Description");}
-            });
-            ui.separator();
-            ScrollArea::both().auto_shrink([false,false]).show(ui, |ui| {
-                if self.past {
+    }
+    fn console(&mut self, ui: &mut Ui, pane: Pane) {
+        ScrollArea::both().auto_shrink([false,false]).show(ui, |ui| {
+                if pane==Pane::History {
+                    if self.history.is_empty(){ui.weak("No resolved messages.");}
                     for msg in self.history.iter().rev() {
                         ui.label(msg);
                     }
@@ -708,11 +718,11 @@ impl App {
                         ui.strong("Mass concentration");ui.end_row();
                         for (j,s) in self.p.streams.iter().enumerate(){
                             let Some(dest)=s.to else{continue};
-                            if !self.workbook && self.p.units[dest].kind!=Kind::Outlet {continue}
+                            if pane!=Pane::Workbook && self.p.units[dest].kind!=Kind::Outlet {continue}
                             let Some(x)=self.r.states.get(j) else{continue};
                             if ui.link(&s.tag).clicked(){focus=Some(Item::Stream(j));}
                             ui.label(&self.p.units[dest].tag);
-                            ui.colored_label(TEAL,x.mass.map(|m|s.phase_flow(self.p.data,x.mix,m,x.phase_density)).unwrap_or_default());
+                            ui.label(RichText::new(x.mass.map(|m|s.phase_flow(self.p.data,x.mix,m,x.phase_density)).unwrap_or_default()).monospace().color(TEAL));
                             if self.p.mass_only{
                                 let w=x.mix.unwrap();
                                 ui.label((0..self.p.names.len()).filter(|k|w[*k]>0.).map(|k|format!("{} {}",self.p.names[k],component_flow(s,self.p.data,w,k,x.mass.unwrap()))).collect::<Vec<_>>().join(" / "));
@@ -766,7 +776,7 @@ impl App {
                     let tags = issue.targets.iter().map(|i| self.tag(*i)).collect::<Vec<_>>().join(", ");
                     let t = format!("{}     {}     {}     {}", self.stamp, if issue.warning { "Warning" } else { "Error" }, tags, issue.message);
                     if ui
-                        .selectable_label(false, RichText::new(t).color(if issue.warning { Color32::from_rgb(148, 92, 12) } else { RED }))
+                        .selectable_label(false, RichText::new(t).color(if issue.warning { AMBER } else { RED }))
                         .clicked()
                     {
                         jump = issue.targets.first().copied();
@@ -776,340 +786,329 @@ impl App {
                     self.locate(item);
                 }
             });
-        });
     }
-    fn canvas(&mut self, root: &mut Ui) {
-        let ctx = &root.ctx().clone();
-        CentralPanel::default()
-            .frame(Frame::new().fill(Color32::WHITE))
-            .show(root, |ui| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-                let painter = ui.painter_at(rect);
-                let v = self.view;
-                let d = diagram(&self.p, &self.r, v, !self.hide_values);
-                if self.fit {
-                    let b = d.bounds();
-                    self.z = (rect.width() / b.width())
-                        .min(rect.height() / b.height())
-                        .clamp(0.15, 1.6);
-                    self.origin = rect.size() * 0.5 - b.center().to_vec2() * self.z;
-                    self.fit = false;
+    fn canvas(&mut self, ui: &mut Ui) {
+        let ctx = &ui.ctx().clone();
+        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 0., CANVAS);
+        let v = self.view;
+        let d = diagram(&self.p, &self.r, v, !self.hide_values);
+        if self.fit {
+            let b = d.bounds();
+            self.z = (rect.width() / b.width())
+                .min(rect.height() / b.height())
+                .clamp(0.15, 1.6);
+            self.origin = rect.size() * 0.5 - b.center().to_vec2() * self.z;
+            self.fit = false;
+        }
+        if let Some(item) = self.focus.take() {
+            let bounds = match item {
+                Item::Unit(i) => {
+                    Rect::from_center_size(self.p.units[i].pos[v].into(), vec2(280., 220.))
                 }
-                if let Some(item) = self.focus.take() {
-                    let bounds = match item {
-                        Item::Unit(i) => {
-                            Rect::from_center_size(self.p.units[i].pos[v].into(), vec2(280., 220.))
-                        }
-                        Item::Stream(j) => Rect::from_points(&route(&self.p, j, v)).expand(90.),
-                    };
-                    self.z = (rect.width() / bounds.width())
-                        .min(rect.height() / bounds.height())
-                        .clamp(0.15, 2.);
-                    self.origin = rect.size() / 2. - bounds.center().to_vec2() * self.z;
+                Item::Stream(j) => Rect::from_points(&route(&self.p, j, v)).expand(90.),
+            };
+            self.z = (rect.width() / bounds.width())
+                .min(rect.height() / bounds.height())
+                .clamp(0.15, 2.);
+            self.origin = rect.size() / 2. - bounds.center().to_vec2() * self.z;
+        }
+        if resp.hovered() {
+            let zoom = ui.input(|i| (i.smooth_scroll_delta.y * 0.002).exp());
+            let cursor = resp.hover_pos().unwrap_or(rect.center()) - rect.min;
+            let next = (self.z * zoom).clamp(0.15, 3.);
+            self.origin = cursor + (self.origin - cursor) * (next / self.z);
+            self.z = next;
+        }
+        let z = self.z;
+        let offset = rect.min + self.origin;
+        let screen = |p: Pos2| offset + p.to_vec2() * z;
+        let world = |p: Pos2| ((p - offset) / z).to_pos2();
+        let grid = self.snap_grid;
+        let snap = |p: Pos2| {
+            if grid {
+                pos2((p.x / 20.).round() * 20., (p.y / 20.).round() * 20.)
+            } else {
+                p
+            }
+        };
+        if self.grid {
+            let step = if z < 0.5 { 100. * z } else { 20. * z };
+            let mut x = rect.left() + self.origin.x.rem_euclid(step);
+            while x < rect.right() {
+                let mut y = rect.top() + self.origin.y.rem_euclid(step);
+                while y < rect.bottom() {
+                    painter.circle_filled(pos2(x, y), 1., LINE);
+                    y += step;
                 }
-                if resp.hovered() {
-                    let zoom = ui.input(|i| (i.smooth_scroll_delta.y * 0.002).exp());
-                    let cursor = resp.hover_pos().unwrap_or(rect.center()) - rect.min;
-                    let next = (self.z * zoom).clamp(0.15, 3.);
-                    self.origin = cursor + (self.origin - cursor) * (next / self.z);
-                    self.z = next;
-                }
-                let z = self.z;
-                let offset = rect.min + self.origin;
-                let screen = |p: Pos2| offset + p.to_vec2() * z;
-                let world = |p: Pos2| ((p - offset) / z).to_pos2();
-                let grid = self.snap_grid;
-                let snap = |p: Pos2| {
-                    if grid {
-                        pos2((p.x / 20.).round() * 20., (p.y / 20.).round() * 20.)
-                    } else {
-                        p
-                    }
-                };
-                if self.grid {
-                    let step = if z < 0.5 { 100. * z } else { 20. * z };
-                    let mut x = rect.left() + self.origin.x.rem_euclid(step);
-                    while x < rect.right() {
-                        let mut y = rect.top() + self.origin.y.rem_euclid(step);
-                        while y < rect.bottom() {
-                            painter.circle_filled(pos2(x, y), 1., LINE);
-                            y += step;
-                        }
-                        x += step;
-                    }
-                }
-                if self.p.units.is_empty() && self.place.is_none() {
-                    painter.text(
-                        rect.center(),
-                        Align2::CENTER_CENTER,
-                        "Select equipment on the left, then click here to place it.",
-                        FontId::proportional(15.),
-                        BLUE,
-                    );
-                }
-                d.paint(&painter, offset, z);
-                if self.scale {
-                    let start = rect.left_bottom() + vec2(18., -18.);
-                    let n = if z < 0.5 {
-                        20.
-                    } else if z < 1.5 {
-                        5.
-                    } else {
-                        2.
-                    };
-                    let end = start + vec2(20. * z * n, 0.);
-                    painter.add(Shape::line(
-                        vec![start - vec2(0., 7.), start, end, end - vec2(0., 7.)],
-                        Stroke::new(2_f32, INK),
-                    ));
-                    painter.text(
-                        start - vec2(0., 10.),
-                        Align2::LEFT_BOTTOM,
-                        format!("{n} grid cells"),
-                        FontId::proportional(12.),
-                        INK,
-                    );
-                }
-                let tolerance = if self.no_level || ui.input(|i| i.modifiers.alt) {
-                    0.
-                } else {
-                    if self.threshold == 0. {
-                        12. / z
-                    } else {
-                        self.threshold / z
-                    }
-                };
-                let cursor = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.min);
-                let p = world(cursor);
-                let mut hit = None;
-                let mut drag = Drag::Pan;
-                let mut inlet = None;
-                for (j, s) in self.p.streams.iter().enumerate() {
-                    let path = route(&self.p, j, v);
-                    let item = Item::Stream(j);
-                    let selected = self.selected == Some(item);
-                    let bad = self
-                        .r
-                        .issues
-                        .iter()
-                        .any(|e| !e.warning && e.targets.contains(&item));
-                    if selected || bad {
-                        painter.add(Shape::line(
-                            path.iter().map(|p| screen(*p)).collect(),
-                            Stroke::new(2.6_f32, if bad { RED } else { BLUE }),
-                        ));
-                    }
-                    for pair in path.windows(2) {
-                        if Rect::from_two_pos(screen(pair[0]), screen(pair[1]))
-                            .expand(6.)
-                            .contains(cursor)
-                        {
-                            hit = Some(item);
-                        }
-                    }
-                    if s.to.is_none() {
-                        let point = screen(*path.last().unwrap());
-                        painter.circle_filled(point, 5., BLUE);
-                        if point.distance(cursor) < 12. {
-                            hit = Some(item);
-                            drag = Drag::Loose(j);
-                        }
-                    } else if path.len() == 4 && selected {
-                        let point = screen(path[1].lerp(path[2], 0.5));
-                        painter.rect_filled(
-                            Rect::from_center_size(point, Vec2::splat(9.)),
-                            1.,
-                            BLUE,
-                        );
-                        if point.distance(cursor) < 10. {
-                            drag = Drag::Bend(j);
-                            hit = Some(item);
-                        }
-                    }
-                }
-                for (i, u) in self.p.units.iter().enumerate() {
-                    let center = Pos2::from(u.pos[v]);
-                    let area = Rect::from_center_size(screen(center), vec2(98., 86.) * z);
-                    let item = Item::Unit(i);
-                    let bad = self
-                        .r
-                        .issues
-                        .iter()
-                        .any(|e| !e.warning && e.targets.contains(&item));
-                    if self.selected == Some(item) || bad {
-                        painter.rect_stroke(
-                            area,
-                            2.,
-                            Stroke::new(1.4_f32, if bad { RED } else { BLUE }),
-                            StrokeKind::Outside,
-                        );
-                    }
-                    if area.contains(cursor) {
-                        hit = Some(item);
-                        drag = Drag::Move(i, center - p);
-                    }
-                    if u.kind.accepts(self.p.inputs(i).len()) {
-                        let a = screen(port(&self.p, i, v, false));
-                        let over = a.distance(cursor) < 18. || area.contains(cursor);
-                        painter.circle_filled(a, if over { 6. } else { 4. }, TEAL);
-                        if over {
-                            inlet = Some(i);
-                        }
-                    }
-                    for index in 0..u.kind.products() {
-                        let lower = index == 1;
-                        if self
-                            .p
-                            .streams
-                            .iter()
-                            .any(|s| s.from == i && s.lower == lower)
-                        {
-                            continue;
-                        }
-                        let b = screen(product_port(&self.p, i, v, lower));
-                        painter.circle_filled(b, 5., BLUE);
-                        if b.distance(cursor) < 13. {
-                            drag = Drag::Connect(i, lower);
-                            hit = Some(item);
-                        }
-                    }
-                }
-                let note = self
-                    .p
-                    .notes
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find(|(_, n)| {
-                        n.view == v
-                            && Rect::from_center_size(
-                                screen(n.pos.into()),
-                                vec2(n.text.len().max(3) as f32 * 8., 23.) * z,
-                            )
-                            .contains(cursor)
-                    })
-                    .map(|(i, _)| i);
-                if let Some(i) = note {
-                    hit = None;
-                    drag = Drag::Note(i, Pos2::from(self.p.notes[i].pos) - p);
-                }
-                if resp.hovered() {
-                    if let Some(k) = self.place {
-                        let mut ghost = Drawing::default();
-                        ghost.equipment_symbol(k, self.place_variant, snap(p), v == 1, BLUE);
-                        ghost.paint(&painter, offset, z);
-                        ctx.set_cursor_icon(CursorIcon::Crosshair);
-                    } else if hit.is_some() {
-                        ctx.set_cursor_icon(CursorIcon::PointingHand);
-                    }
-                }
-                let finish_click = resp.clicked() && self.wire.is_some();
-                if resp.clicked() && !finish_click {
-                    if matches!(drag, Drag::Connect(..) | Drag::Loose(_))
-                        && self.place.is_none()
-                        && !self.ribbon.placing_note
-                    {
-                        self.wire = Some(drag);
-                    }
-                    self.ribbon.active_note = None;
-                    if self.ribbon.placing_note {
-                        self.ribbon.placing_note = false;
-                        self.selected = None;
-                        self.ribbon.active_note = Some(self.p.notes.len());
-                        self.p.notes.push(Note {
-                            view: v,
-                            pos: snap(p).into(),
-                            text: "Note".into(),
-                            leader: false,
-                        });
-                    } else if let Some(i) = note {
-                        self.selected = None;
-                        self.ribbon.active_note = Some(i);
-                    } else if let Some(k) = self.place.take() {
-                        let i = self.p.add(k, snap(p).into());
-                        self.p.units[i].equipment.variant = self.place_variant;
-                        self.select(Item::Unit(i));
-                    } else if let Some(item) = hit {
-                        self.select(item);
-                        if resp.double_clicked() && self.wire.is_none() {
-                            self.floating = true;
-                        }
-                    } else {
-                        self.selected = None;
-                    }
-                }
-                if resp.secondary_clicked() {
-                    self.wire = None;
-                    self.place = None;
-                    self.drag = None;
-                }
-                if resp.is_pointer_button_down_on()
-                    && ui.input(|i| i.pointer.primary_pressed())
-                    && self.wire.is_none()
-                    && self.place.is_none()
-                    && !self.ribbon.placing_note
+                x += step;
+            }
+        }
+        if self.p.units.is_empty() && self.place.is_none() {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "Select equipment on the left, then click here to place it.",
+                FontId::proportional(15.),
+                BLUE,
+            );
+        }
+        d.paint(&painter, offset, z);
+        if self.scale {
+            let start = rect.left_bottom() + vec2(18., -18.);
+            let n = if z < 0.5 {
+                20.
+            } else if z < 1.5 {
+                5.
+            } else {
+                2.
+            };
+            let end = start + vec2(20. * z * n, 0.);
+            painter.add(Shape::line(
+                vec![start - vec2(0., 7.), start, end, end - vec2(0., 7.)],
+                Stroke::new(2_f32, INK),
+            ));
+            painter.text(
+                start - vec2(0., 10.),
+                Align2::LEFT_BOTTOM,
+                format!("{n} grid cells"),
+                FontId::proportional(12.),
+                INK,
+            );
+        }
+        let tolerance = if self.no_level || ui.input(|i| i.modifiers.alt) {
+            0.
+        } else {
+            if self.threshold == 0. {
+                12. / z
+            } else {
+                self.threshold / z
+            }
+        };
+        let cursor = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.min);
+        let p = world(cursor);
+        let mut hit = None;
+        let mut drag = Drag::Pan;
+        let mut inlet = None;
+        for (j, s) in self.p.streams.iter().enumerate() {
+            let path = route(&self.p, j, v);
+            let item = Item::Stream(j);
+            let selected = self.selected == Some(item);
+            let bad = self
+                .r
+                .issues
+                .iter()
+                .any(|e| !e.warning && e.targets.contains(&item));
+            if selected || bad {
+                painter.add(Shape::line(
+                    path.iter().map(|p| screen(*p)).collect(),
+                    Stroke::new(2.6_f32, if bad { RED } else { BLUE }),
+                ));
+            }
+            for pair in path.windows(2) {
+                if Rect::from_two_pos(screen(pair[0]), screen(pair[1]))
+                    .expand(6.)
+                    .contains(cursor)
                 {
-                    self.drag = Some(drag);
-                    if let Some(item) = hit {
-                        self.select(item);
+                    hit = Some(item);
+                }
+            }
+            if s.to.is_none() {
+                let point = screen(*path.last().unwrap());
+                painter.circle_filled(point, 5., BLUE);
+                if point.distance(cursor) < 12. {
+                    hit = Some(item);
+                    drag = Drag::Loose(j);
+                }
+            } else if path.len() == 4 && selected {
+                let point = screen(path[1].lerp(path[2], 0.5));
+                painter.rect_filled(Rect::from_center_size(point, Vec2::splat(9.)), 1., BLUE);
+                if point.distance(cursor) < 10. {
+                    drag = Drag::Bend(j);
+                    hit = Some(item);
+                }
+            }
+        }
+        for (i, u) in self.p.units.iter().enumerate() {
+            let center = Pos2::from(u.pos[v]);
+            let area = Rect::from_center_size(screen(center), vec2(98., 86.) * z);
+            let item = Item::Unit(i);
+            let bad = self
+                .r
+                .issues
+                .iter()
+                .any(|e| !e.warning && e.targets.contains(&item));
+            if self.selected == Some(item) || bad {
+                painter.rect_stroke(
+                    area,
+                    2.,
+                    Stroke::new(1.4_f32, if bad { RED } else { BLUE }),
+                    StrokeKind::Outside,
+                );
+            }
+            if area.contains(cursor) {
+                hit = Some(item);
+                drag = Drag::Move(i, center - p);
+            }
+            if u.kind.accepts(self.p.inputs(i).len()) {
+                let a = screen(port(&self.p, i, v, false));
+                let over = a.distance(cursor) < 18. || area.contains(cursor);
+                painter.circle_filled(a, if over { 6. } else { 4. }, TEAL);
+                if over {
+                    inlet = Some(i);
+                }
+            }
+            for index in 0..u.kind.products() {
+                let lower = index == 1;
+                if self
+                    .p
+                    .streams
+                    .iter()
+                    .any(|s| s.from == i && s.lower == lower)
+                {
+                    continue;
+                }
+                let b = screen(product_port(&self.p, i, v, lower));
+                painter.circle_filled(b, 5., BLUE);
+                if b.distance(cursor) < 13. {
+                    drag = Drag::Connect(i, lower);
+                    hit = Some(item);
+                }
+            }
+        }
+        let note = self
+            .p
+            .notes
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, n)| {
+                n.view == v
+                    && Rect::from_center_size(
+                        screen(n.pos.into()),
+                        vec2(n.text.len().max(3) as f32 * 8., 23.) * z,
+                    )
+                    .contains(cursor)
+            })
+            .map(|(i, _)| i);
+        if let Some(i) = note {
+            hit = None;
+            drag = Drag::Note(i, Pos2::from(self.p.notes[i].pos) - p);
+        }
+        if resp.hovered() {
+            if let Some(k) = self.place {
+                let mut ghost = Drawing::default();
+                ghost.equipment_symbol(k, self.place_variant, snap(p), v == 1, BLUE);
+                ghost.paint(&painter, offset, z);
+                ctx.set_cursor_icon(CursorIcon::Crosshair);
+            } else if hit.is_some() {
+                ctx.set_cursor_icon(CursorIcon::PointingHand);
+            }
+        }
+        let finish_click = resp.clicked() && self.wire.is_some();
+        if resp.clicked() && !finish_click {
+            if matches!(drag, Drag::Connect(..) | Drag::Loose(_))
+                && self.place.is_none()
+                && !self.ribbon.placing_note
+            {
+                self.wire = Some(drag);
+            }
+            self.ribbon.active_note = None;
+            if self.ribbon.placing_note {
+                self.ribbon.placing_note = false;
+                self.selected = None;
+                self.ribbon.active_note = Some(self.p.notes.len());
+                self.p.notes.push(Note {
+                    view: v,
+                    pos: snap(p).into(),
+                    text: "Note".into(),
+                    leader: false,
+                });
+            } else if let Some(i) = note {
+                self.selected = None;
+                self.ribbon.active_note = Some(i);
+            } else if let Some(k) = self.place.take() {
+                let i = self.p.add(k, snap(p).into());
+                self.p.units[i].equipment.variant = self.place_variant;
+                self.select(Item::Unit(i));
+            } else if let Some(item) = hit {
+                self.select(item);
+                if resp.double_clicked() && self.wire.is_none() {
+                    self.dock.pop = Some(Pane::Properties);
+                }
+            } else {
+                self.selected = None;
+            }
+        }
+        if resp.secondary_clicked() {
+            self.wire = None;
+            self.place = None;
+            self.drag = None;
+        }
+        if resp.is_pointer_button_down_on()
+            && ui.input(|i| i.pointer.primary_pressed())
+            && self.wire.is_none()
+            && self.place.is_none()
+            && !self.ribbon.placing_note
+        {
+            self.drag = Some(drag);
+            if let Some(item) = hit {
+                self.select(item);
+            }
+        }
+        if self.wire.is_some() {
+            ctx.set_cursor_icon(CursorIcon::Crosshair);
+        }
+        if resp.dragged() || resp.drag_stopped() || self.wire.is_some() {
+            match self.wire.or(self.drag) {
+                Some(Drag::Note(i, diff)) => self.p.notes[i].pos = snap(p + diff).into(),
+                Some(Drag::Pan) => self.origin += resp.drag_delta(),
+                Some(Drag::Move(i, diff)) => {
+                    self.p.units[i].pos[v] = snap(p + diff).into();
+                    level(&mut self.p, i, v, tolerance);
+                }
+                Some(Drag::Bend(j)) => self.p.streams[j].bend[v] = Some(snap(p).x),
+                Some(Drag::Loose(_) | Drag::Connect(..)) => {
+                    let (i, loose, lower) = match self.wire.or(self.drag).unwrap() {
+                        Drag::Loose(j) => {
+                            (self.p.streams[j].from, Some(j), self.p.streams[j].lower)
+                        }
+                        Drag::Connect(i, lower) => (i, None, lower),
+                        _ => unreachable!(),
+                    };
+                    let a = screen(product_port(&self.p, i, v, lower));
+                    painter.add(Shape::line(
+                        vec![a, pos2(cursor.x, a.y), cursor],
+                        Stroke::new(2_f32, BLUE),
+                    ));
+                    if resp.drag_stopped() || finish_click {
+                        self.wire = None;
+                        let end = snap(p);
+                        let to = inlet.filter(|j| *j != i);
+                        let j = if let Some(j) = loose {
+                            self.p.streams[j].to = to;
+                            self.p.restore_product(j);
+                            self.p.streams[j].end[v] = end.into();
+                            j
+                        } else {
+                            self.p.connect(i, to, end.into())
+                        };
+                        self.p.streams[j].lower = lower;
+                        if let Some(dest) = to {
+                            level(&mut self.p, dest, v, tolerance);
+                        } else if (self.p.streams[j].end[v][1] - world(a).y).abs() <= tolerance {
+                            self.p.streams[j].end[v][1] = world(a).y;
+                        }
+                        self.select(Item::Stream(j));
                     }
                 }
-                if self.wire.is_some() {
-                    ctx.set_cursor_icon(CursorIcon::Crosshair);
-                }
-                if resp.dragged() || resp.drag_stopped() || self.wire.is_some() {
-                    match self.wire.or(self.drag) {
-                        Some(Drag::Note(i, diff)) => self.p.notes[i].pos = snap(p + diff).into(),
-                        Some(Drag::Pan) => self.origin += resp.drag_delta(),
-                        Some(Drag::Move(i, diff)) => {
-                            self.p.units[i].pos[v] = snap(p + diff).into();
-                            level(&mut self.p, i, v, tolerance);
-                        }
-                        Some(Drag::Bend(j)) => self.p.streams[j].bend[v] = Some(snap(p).x),
-                        Some(Drag::Loose(_) | Drag::Connect(..)) => {
-                            let (i, loose, lower) = match self.wire.or(self.drag).unwrap() {
-                                Drag::Loose(j) => {
-                                    (self.p.streams[j].from, Some(j), self.p.streams[j].lower)
-                                }
-                                Drag::Connect(i, lower) => (i, None, lower),
-                                _ => unreachable!(),
-                            };
-                            let a = screen(product_port(&self.p, i, v, lower));
-                            painter.add(Shape::line(
-                                vec![a, pos2(cursor.x, a.y), cursor],
-                                Stroke::new(2_f32, BLUE),
-                            ));
-                            if resp.drag_stopped() || finish_click {
-                                self.wire = None;
-                                let end = snap(p);
-                                let to = inlet.filter(|j| *j != i);
-                                let j = if let Some(j) = loose {
-                                    self.p.streams[j].to = to;
-                                    self.p.restore_product(j);
-                                    self.p.streams[j].end[v] = end.into();
-                                    j
-                                } else {
-                                    self.p.connect(i, to, end.into())
-                                };
-                                self.p.streams[j].lower = lower;
-                                if let Some(dest) = to {
-                                    level(&mut self.p, dest, v, tolerance);
-                                } else if (self.p.streams[j].end[v][1] - world(a).y).abs()
-                                    <= tolerance
-                                {
-                                    self.p.streams[j].end[v][1] = world(a).y;
-                                }
-                                self.select(Item::Stream(j));
-                            }
-                        }
-                        None => {}
-                    }
-                }
-                if !ui.input(|i| i.pointer.primary_down()) {
-                    self.drag = None;
-                }
-            });
+                None => {}
+            }
+        }
+        if !ui.input(|i| i.pointer.primary_down()) {
+            self.drag = None;
+        }
     }
     fn restore(&mut self, redo: bool) {
         let (src, dst) = if redo {
@@ -1141,7 +1140,9 @@ impl App {
     }
 }
 impl eframe::App for App {
-    fn ui(&mut self, root: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, root: &mut Ui, _frame: &mut eframe::Frame) {
+        #[cfg(feature = "ui-check")]
+        self.check_frame(root.ctx(), _frame);
         let ctx = &root.ctx().clone();
         if !self.active {
             self.home(root);
@@ -1245,16 +1246,22 @@ impl eframe::App for App {
             }
         }
         self.bottom(root);
-        self.left(root);
-        self.inspector(root);
-        self.canvas(root);
+        self.workbench(root);
         self.fluid_data(ctx);
         self.dynamics.show(ctx, &self.p, &self.r);
         self.studies.show(ctx, &mut self.p, &self.r, self.advanced);
+        if let Some(item) = self.studies.jump.take() {
+            self.studies.open = false;
+            self.locate(item);
+            ctx.request_repaint();
+        }
         if self.advanced {
             self.energy.show(ctx, &self.p, &self.r);
             self.assay.show(ctx);
             self.column.show(ctx, &self.p, &self.r);
+        }
+        if self.dock.reveal.is_some() || self.dock.pop.is_some() {
+            ctx.request_repaint();
         }
         if self.p != self.snapshot {
             sync_geometry(&mut self.p, self.view);

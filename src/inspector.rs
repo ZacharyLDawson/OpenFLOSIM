@@ -703,7 +703,7 @@ fn composition(
         });
     }
     if feed {
-        ui.weak("Editing a percentage redistributes the remainder. Use Pure to switch fluids.");
+        ui.weak("Quick edits redistribute the remainder.");
     }
     if !molar {
         ui.weak("Bulk materials use mass and liquid volume units.");
@@ -714,8 +714,8 @@ impl App {
         if !self.fluids {
             return;
         }
-        Window::new("Components   /   Properties")
-            .default_width(760.)
+        Window::new("Components")
+            .default_size([760.,365.]).default_pos(ctx.content_rect().center()-vec2(380.,215.)).vscroll(true)
             .open(&mut self.fluids)
             .show(ctx, |ui| {
                 let panel=&mut self.materials;
@@ -763,48 +763,10 @@ impl App {
     }
 }
 impl App {
-    pub fn inspector(&mut self, root: &mut Ui) {
-        let ctx = &root.ctx().clone();
-        if self.floating {
-            let mut open = true;
-            let title = self
-                .selected
-                .map(|i| format!("Properties   /   {}", self.tag(i)))
-                .unwrap_or_else(|| "Properties".into());
-            Window::new(title)
-                .id(Id::unique("floating_properties"))
-                .default_size(vec2(390., 490.))
-                .min_width(285.)
-                .open(&mut open)
-                .show(ctx, |ui| {
-                    if ui.button("Dock right").clicked() {
-                        self.floating = false;
-                    }
-                    self.property_body(ui);
-                });
-            if !open {
-                self.floating = false;
-            }
-        } else {
-            Panel::right("properties")
-                .default_size(285.)
-                .size_range(258.0..=440.)
-                .show(root, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.strong(RichText::new("Properties").color(BLUE));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.small_button("Pop out").clicked() {
-                                self.floating = true;
-                            }
-                        });
-                    });
-                    ui.separator();
-                    self.property_body(ui);
-                });
-        }
-    }
-    fn property_body(&mut self, ui: &mut Ui) {
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+    pub(super) fn property_body(&mut self, ui: &mut Ui) {
+        let narrow = ui.available_width() < 270.;
+        ScrollArea::new([narrow,true]).auto_shrink([false,false]).show(ui, |ui| {
+                ui.set_min_width(255.);
                 if let Some(i)=self.ribbon.active_note{
                     let n=&mut self.p.notes[i];
                     heading(ui,"Drawing note");
@@ -814,10 +776,12 @@ impl App {
                     return
                 }
                 let Some(item) = self.selected else {
-                    ui.strong("New streams");
-                    pipe(ui, &mut self.p.defaults);
-                    ui.add_space(10.);
-                    ui.label("Click a blue outlet and then a green inlet, or drag between them. Click empty space for a loose end.");
+                    ui.label(theme::title("No selection"));
+                    ui.weak("Select equipment or a stream to inspect it.");
+                    ui.add_space(6.);
+                    if ui.button("Manage components…").clicked(){self.materials.tab=0;self.fluids=true;}
+                    ui.collapsing("New pipe defaults",|ui|pipe(ui,&mut self.p.defaults));
+                    ui.collapsing("Connecting streams",|ui|{ui.label("Click an outlet, then an inlet. Click empty space to leave an open end.");});
                     return;
                 };
                 ui.push_id(format!("{item:?}"), |ui| {
@@ -837,7 +801,7 @@ impl App {
                     }
                     for issue in &self.r.issues {
                         if issue.targets.contains(&item) {
-                            ui.colored_label(if issue.warning{Color32::from_rgb(135,84,10)}else{RED}, &issue.message);
+                            ui.colored_label(if issue.warning{AMBER}else{RED}, &issue.message);
                         }
                     }
                     ui.horizontal(|ui| {
@@ -876,7 +840,7 @@ impl App {
                             flash_results(ui,&self.p,&self.r,i,&ins);
                             let outputs=self.p.outputs(i);
                             let out=outputs.first().copied();
-                            for j in ins.iter().copied().chain(outputs){
+                            for j in ins.iter().copied().chain(outputs).filter(|_| !matches!(kind,Kind::Feed|Kind::Outlet)){
                                 let label=if ins.contains(&j){"Inlet"}else if kind.products()==1{"Outlet"}else if self.p.streams[j].lower{"Bottom"}else{"Top"};
                                 if ui.link(format!("{label}    {}", self.p.streams[j].tag)).clicked() {
                                     self.select(Item::Stream(j));
@@ -907,7 +871,16 @@ impl App {
                         self.r.states.get(j).copied().unwrap_or_default()
                     };
                     heading(ui, &format!("Stream   /   {}", s.tag));
-                    if ui.button("Components…").clicked(){self.fluids=true;}
+                    if feed{
+                        ui.horizontal_wrapped(|ui|{
+                            if ui.button("Edit composition…").clicked(){self.materials.for_feed(j,s,3);self.fluids=true;}
+                            ui.menu_button("Mixture",|ui|{
+                                for (tab,title) in [(1,"Add component"),(4,"Mass concentration"),(2,"Custom material"),(0,"Component data")]{
+                                    if ui.button(title).clicked(){self.materials.for_feed(j,s,tab);self.fluids=true;ui.close();}
+                                }
+                            });
+                        });
+                    }else if ui.button("View components").clicked(){self.materials.tab=0;self.fluids=true;}
                     stream_controls(ui,s,state,feed,self.p.data,&mut self.p.display,self.p.mass_only,self.view,&mut self.search,&self.p.names);
                     ui.collapsing("Pipe details", |ui| pipe(ui, &mut s.pipe));
                     if let Some(i) = s.to {

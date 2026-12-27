@@ -1,6 +1,6 @@
 # OpenFLOSIM
 
-Build an MIT-licensed Windows desktop process simulator for chemical engineering workflows. Keep Simple mode approachable for students and Advanced mode useful for engineering studies. Share the solver, units and project format across modes. Use Rust and egui, with an original, compact light interface and a tabbed command ribbon. Deliver a standalone executable. Keep the GitHub README and logo current. The following describes the roadmap as well as the first milestone. Check the code before claiming a feature ships.
+Build an MIT-licensed Windows desktop process simulator for chemical engineering workflows. Keep Simple mode approachable for students and Advanced mode useful for engineering studies. Share the solver, units and project format across modes. Use Rust, egui, wgpu and egui_dock, with a compact, dark Windows interface and a tabbed command ribbon. Deliver a standalone executable. Keep the GitHub README and logo current. The following describes the roadmap as well as the first milestone. Check the code before claiming a feature ships.
 
 - Preserve older .ofsim projects through serde defaults and aliases. Keep both product ports distinct in splitters, separators and columns.
 - Snap nearby connected ports within 12 screen pixels by default. Respect the user threshold and Alt override. Only physical pipe elevation contributes to pressure.
@@ -24,12 +24,15 @@ Build an MIT-licensed Windows desktop process simulator for chemical engineering
 
 ## Workspace
 
-- Start with new, open, recent .ofsim projects and a worked example. Provide a classic top toolbar, left project tree and equipment palette, central white 2D flowsheet with optional snap grid and a docked property inspector on the right.
+- Start with new, open, recent .ofsim projects and a worked example. Provide a classic top toolbar, left project tree and equipment palette, central charcoal 2D flowsheet with optional snap grid and a docked property inspector on the right.
 - Use tagged equipment, draggable ports, orthogonal editable routes, loose ends, pan and zoom, optional stream labels and pinned result tables. Keep unfinished drawings quiet until Check or Run. Bottom alarm list should show time, severity, tag, actionable message, jump to the problem and resolved history.
 - Share process data across PFD (default), BFD and P&ID. Keep equipment positions, loose ends and bends synchronized. Preserve per-view notes. Support block grouping, piping details, instrument symbols and control connections. Export each view as PDF. Never invent controls or imply engineering certification.
 - Keep GitHub main in sync through tested milestones when authorized. Commit Cargo.lock. Exclude build products and credentials. Run cargo fmt, cargo test and cargo build --release and smoke-test the Windows executable.
 
 - Start blank projects with water only. Resolve chemical identities by name after component removal. Keep mass concentration and fraction conversions consistent with additive volumes.
+
+- Use the local theme and Windows font fallbacks. Keep equipment symbols neutral and high contrast on both the dark canvas and white PDF pages. Keep the layout separate from project files and undo history.
+- Test dock restore, component search by formula and CAS, and the native animation check described in the README at both supported test sizes.
 
 ## Engineering development
 

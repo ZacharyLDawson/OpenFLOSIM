@@ -1,8 +1,19 @@
 use crate::drawing::*;
+use crate::ui::theme::*;
 use eframe::egui::{Color32, Pos2};
 use std::fmt::Write;
 
 fn color(c: Color32) -> String {
+    // Export on white paper, independently of the dark workspace.
+    let c = match c {
+        PALE | CHROME | CANVAS | FIELD => Color32::WHITE,
+        INK => Color32::from_rgb(34, 42, 54),
+        BLUE => Color32::from_rgb(16, 93, 164),
+        RED => Color32::from_rgb(180, 48, 33),
+        TEAL => Color32::from_rgb(0, 110, 104),
+        AMBER => Color32::from_rgb(148, 84, 8),
+        other => other,
+    };
     format!(
         "{:.3} {:.3} {:.3}",
         c.r() as f32 / 255.,

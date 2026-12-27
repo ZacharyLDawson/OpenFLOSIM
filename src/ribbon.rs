@@ -59,7 +59,7 @@ fn tool(ui: &mut Ui, title: &str) -> Response {
         p.rect(
             Rect::from_min_max(at(-6., -8.), at(6., 8.)),
             1.,
-            Color32::WHITE,
+            FIELD,
             Stroke::new(1.3_f32, color),
             StrokeKind::Inside,
         );
@@ -69,7 +69,7 @@ fn tool(ui: &mut Ui, title: &str) -> Response {
             p.circle_filled(origin, 8., TEAL);
             p.add(Shape::line(
                 vec![at(-4., 0.), at(-1., 3.), at(5., -4.)],
-                Stroke::new(2_f32, Color32::WHITE),
+                Stroke::new(2_f32, CANVAS),
             ));
         }
         "Calculations" => {
@@ -120,10 +120,11 @@ fn group(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = vec2(4., 3.);
         ui.horizontal(|ui| {
-            ui.set_min_height(30.);
+            ui.set_min_height(29.);
+            ui.spacing_mut().interact_size.y = 29.;
             body(ui);
         });
-        ui.label(RichText::new(title).size(14.).strong().color(BLUE));
+        ui.label(RichText::new(title).size(12.).color(MUTED));
     });
     ui.separator();
 }
@@ -184,7 +185,8 @@ impl App {
         group(ui, "Drawing", |ui| {
             for (v, t) in VIEWS.iter().enumerate() {
                 if ui.selectable_label(self.view == v, *t).clicked() {
-                    self.view = v;
+                    self.switch_view(v);
+                    self.dock.reveal = Some(Pane::view(v));
                     self.fit = true;
                     self.ribbon.active_note = None;
                     self.ribbon.placing_note = false;
@@ -267,12 +269,10 @@ impl App {
                 });
                 group(ui, "Summaries", |ui| {
                     if tool(ui, "Workbook").clicked() {
-                        self.workbook = true;
-                        self.past = false;
+                        self.dock.reveal = Some(Pane::Workbook);
                     }
-                    if ui.button("Balances").clicked() {
-                        self.workbook = false;
-                        self.past = false;
+                    if tool(ui, "Balances").clicked() {
+                        self.dock.reveal = Some(Pane::Results);
                     }
                     if tool(ui, "Export CSV").clicked() {
                         self.csv();
@@ -287,10 +287,14 @@ impl App {
                         .map(|u| u.duty)
                         .sum::<f64>();
                     ui.label(format!(
-                        "{} units   •   {} streams   •   Net heat duty {q:.2} kW",
+                        "{} units   •   {} streams",
                         self.p.units.len(),
                         self.p.streams.len()
                     ));
+                    if !self.p.mass_only {
+                        ui.separator();
+                        ui.label(format!("Net heat duty {:.2} kW", q + 0.));
+                    }
                 });
             }
             4 => {
@@ -457,6 +461,7 @@ impl App {
                 group(ui, "Equation specifications", |ui| {
                     if ui.button("Show calculation").clicked() {
                         self.calc = true;
+                        self.dock.reveal = Some(Pane::Properties);
                     }
                     if ui.button("Solve balances").clicked() {
                         self.run(false);
@@ -584,8 +589,8 @@ impl App {
                         ("Save", true),
                         ("Undo", !self.undo.is_empty()),
                         ("Redo", !self.redo.is_empty()),
-                        ("▶  Run", true),
-                        ("■  Stop", self.running),
+                        ("    Run", true),
+                        ("    Stop", self.running),
                     ]
                     .into_iter()
                     .enumerate()
@@ -600,9 +605,28 @@ impl App {
                             INK
                         }))
                         .min_size(vec2(72., 30.))
-                        .fill(if active { TEAL } else { Color32::WHITE })
-                        .stroke(Stroke::new(1_f32, if active { TEAL } else { LINE }));
-                        if ui.add_enabled(enabled, b).clicked() {
+                        .fill(if active { BUTTON } else { FIELD })
+                        .stroke(Stroke::new(1_f32, if active { BUTTON } else { LINE }));
+                        let command = ui.add_enabled(enabled, b);
+                        let icon = command.rect.left_center() + vec2(16., 0.);
+                        if i == 3 {
+                            ui.painter().add(Shape::convex_polygon(
+                                vec![
+                                    icon + vec2(-4., -6.),
+                                    icon + vec2(6., 0.),
+                                    icon + vec2(-4., 6.),
+                                ],
+                                Color32::WHITE,
+                                Stroke::NONE,
+                            ));
+                        } else if i == 4 {
+                            ui.painter().rect_filled(
+                                Rect::from_center_size(icon, Vec2::splat(10.)),
+                                1.,
+                                if enabled { INK } else { MUTED },
+                            );
+                        }
+                        if command.clicked() {
                             match i {
                                 0 => {
                                     self.save(false);
@@ -623,6 +647,7 @@ impl App {
                             ui.selectable_value(&mut self.advanced, false, "Simple");
                             ui.selectable_value(&mut self.advanced, true, "Advanced");
                         });
+                    self.pane_menu(ui);
                     ui.checkbox(&mut self.p.mass_only, "Mass balance only")
                         .on_hover_text(
                             "Solve component flows without pressure or temperature inputs",
@@ -654,11 +679,11 @@ impl App {
                         }
                         let selected = i == self.ribbon.tab;
                         let fill = if i == 0 {
-                            BLUE
+                            BUTTON
                         } else if selected {
-                            Color32::WHITE
+                            ACTIVE
                         } else {
-                            Color32::from_rgb(241, 246, 251)
+                            CHROME
                         };
                         if ui
                             .add(
@@ -669,10 +694,7 @@ impl App {
                                 }))
                                 .fill(fill)
                                 .min_size(vec2(48., 28.))
-                                .stroke(Stroke::new(
-                                    1_f32,
-                                    if selected || i == 0 { BLUE } else { LINE },
-                                )),
+                                .stroke(Stroke::new(1_f32, if selected { BLUE } else { CHROME })),
                             )
                             .clicked()
                         {
@@ -707,6 +729,7 @@ impl App {
                                 self.clipboard(ui);
                                 group(ui, "Properties", |ui| {
                                     if ui.button("Components…").clicked() {
+                                        self.materials.tab = 0;
                                         self.fluids = true;
                                     }
                                 });
@@ -716,12 +739,12 @@ impl App {
                                     }
                                     if tool(ui, "Calculations").clicked() {
                                         self.calc = true;
+                                        self.dock.reveal = Some(Pane::Properties);
                                     }
                                 });
                                 group(ui, "Summaries", |ui| {
                                     if tool(ui, "Workbook").clicked() {
-                                        self.workbook = !self.workbook;
-                                        self.past = false;
+                                        self.dock.reveal = Some(Pane::Workbook);
                                     }
                                     if tool(ui, "Export PDF").clicked() {
                                         self.export();
@@ -747,6 +770,7 @@ impl App {
                                     }
                                     if ui.button("Pipe defaults").clicked() {
                                         self.selected = None;
+                                        self.dock.reveal = Some(Pane::Properties);
                                         self.ribbon.active_note = None;
                                     }
                                 });

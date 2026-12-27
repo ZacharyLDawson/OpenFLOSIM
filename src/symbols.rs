@@ -37,7 +37,7 @@ impl Drawing {
                     pen.path(&[(-14., 7.), (14., 16.), (14., 7.), (-14., 16.), (-14., 7.)]);
                 }
                 _ => {
-                    pen.oval(0., 0., 24., 27., Color32::WHITE);
+                    pen.oval(0., 0., 24., 27., PALE);
                     pen.path(&[(-14., -5.), (14., -5.), (8., -11.)]);
                     pen.path(&[(14., 5.), (-14., 5.), (-8., 11.)]);
                 }
@@ -55,7 +55,7 @@ impl Drawing {
                     }
                 }
                 _ => {
-                    pen.oval(0., 0., 26., 26., Color32::WHITE);
+                    pen.oval(0., 0., 26., 26., PALE);
                     match v {
                         Fan => {
                             for s in [-1., 1.] {
@@ -74,7 +74,7 @@ impl Drawing {
                             }
                         }
                         _ => {
-                            pen.oval(0., 0., 10., 10., Color32::WHITE);
+                            pen.oval(0., 0., 10., 10., PALE);
                             pen.path(&[(0., -26.), (30., -26.), (30., -14.), (22., -14.)]);
                         }
                     }
@@ -127,13 +127,12 @@ impl Pen<'_> {
         self.drawing.line(self.points(xy), self.colour, 1.7);
     }
     fn polygon(&mut self, xy: &[(f32, f32)]) {
-        self.drawing
-            .area(self.points(xy), Color32::WHITE, self.colour);
+        self.drawing.area(self.points(xy), PALE, self.colour);
     }
     fn box_at(&mut self, x: f32, y: f32, w: f32, h: f32) {
         self.drawing.rect(
             Rect::from_center_size(self.origin + vec2(x, y), vec2(w, h)),
-            Color32::WHITE,
+            PALE,
             self.colour,
         );
     }
@@ -159,7 +158,7 @@ impl Pen<'_> {
                 if v == Needle && x < 0. {
                     self.colour
                 } else {
-                    Color32::WHITE
+                    PALE
                 },
                 self.colour,
             );
@@ -167,9 +166,9 @@ impl Pen<'_> {
         match v {
             Gate => self.path(&[(0., -16.), (0., 16.)]),
             Globe => self.oval(0., 0., 6., 6., self.colour),
-            Ball => self.oval(0., 0., 11., 11., Color32::WHITE),
+            Ball => self.oval(0., 0., 11., 11., PALE),
             Plug => {
-                self.oval(0., 0., 11., 11., Color32::WHITE);
+                self.oval(0., 0., 11., 11., PALE);
                 self.path(&[(-8., -8.), (8., 8.)]);
                 self.path(&[(-8., 8.), (8., -8.)]);
             }
@@ -183,7 +182,7 @@ impl Pen<'_> {
                 }
             }
             Diaphragm => {
-                self.oval(0., -16., 22., 10., Color32::WHITE);
+                self.oval(0., -16., 22., 10., PALE);
                 self.path(&[(-22., -16.), (22., -16.)]);
             }
             _ => {
@@ -198,10 +197,10 @@ impl Pen<'_> {
                         self.path(&[(-8., -22.), (8., -34.)]);
                     }
                     Pneumatic => {
-                        self.oval(0., -26., 16., 9., Color32::WHITE);
+                        self.oval(0., -26., 16., 9., PALE);
                         self.path(&[(-16., -26.), (16., -26.)]);
                     }
-                    Handwheel => self.oval(0., -27., 15., 4., Color32::WHITE),
+                    Handwheel => self.oval(0., -27., 15., 4., PALE),
                     Gear => self.path(&[(0., -26.), (14., -26.), (14., -19.)]),
                     _ => self.path(&[(-9., -19.), (0., -30.), (9., -19.)]),
                 }
@@ -212,10 +211,10 @@ impl Pen<'_> {
         if matches!(v, Centrifugal | MotorPump | Positive) {
             self.polygon(&[(-27., 32.), (0., 0.), (27., 32.)]);
         }
-        self.oval(0., 0., 25., 25., Color32::WHITE);
+        self.oval(0., 0., 25., 25., PALE);
         match v {
             Centrifugal => {
-                self.oval(-4., 0., 14., 14., Color32::WHITE);
+                self.oval(-4., 0., 14., 14., PALE);
                 self.path(&[(5., -13.), (23., 0.), (5., 13.)]);
             }
             Inline => self.polygon(&[(-13., -18.), (21., 0.), (-13., 18.)]),
@@ -225,7 +224,7 @@ impl Pen<'_> {
             }
             GearPump | Rotary => {
                 for x in [-10., 10.] {
-                    self.oval(x, 0., 10., 10., Color32::WHITE);
+                    self.oval(x, 0., 10., 10., PALE);
                     if v == GearPump {
                         self.path(&[(x - 7., 0.), (x + 7., 0.)]);
                         self.path(&[(x, -7.), (x, 7.)]);
@@ -253,13 +252,13 @@ impl Pen<'_> {
                 }
             }
             MotorPump => self.path(&[(-13., 13.), (-13., -13.), (0., 0.), (13., -13.), (13., 13.)]),
-            LiquidRing => self.oval(0., -6., 16., 16., Color32::WHITE),
+            LiquidRing => self.oval(0., -6., 16., 16., PALE),
             _ => {}
         }
     }
     fn tank(&mut self, v: Variant) {
         if v == Horizontal {
-            self.oval(0., 0., 36., 18., Color32::WHITE);
+            self.oval(0., 0., 36., 18., PALE);
             for x in [-20., 20.] {
                 self.path(&[(x, 15.), (x, 25.)]);
             }
@@ -297,18 +296,15 @@ impl Pen<'_> {
             self.box_at(0., 0., 64., 60.);
         }
         if v == Dome {
-            self.oval(0., -22., 27., 13., Color32::WHITE);
+            self.oval(0., -22., 27., 13., PALE);
         }
         if v == Cone {
             self.polygon(&[(-27., -23.), (0., -36.), (27., -23.)]);
         }
         self.box_at(0., 0., 54., 46.);
         if v == Open {
-            self.drawing.line(
-                self.points(&[(-26., -23.), (26., -23.)]),
-                Color32::WHITE,
-                3.,
-            );
+            self.drawing
+                .line(self.points(&[(-26., -23.), (26., -23.)]), PALE, 3.);
         }
         if v == Floating {
             self.box_at(0., -10., 50., 6.);
@@ -319,7 +315,7 @@ impl Pen<'_> {
         for y in [-18., 18.] {
             self.path(&[(0., y), (42., y)]);
         }
-        self.oval(0., 0., 20., 37., Color32::WHITE);
+        self.oval(0., 0., 20., 37., PALE);
         self.box_at(0., 0., 40., 51.);
         if matches!(v, Packed | Structured) {
             for y in [-24., 0.] {
@@ -384,7 +380,7 @@ impl Pen<'_> {
                 }
             }
             AirCooled => {
-                self.oval(0., 0., 15., 15., Color32::WHITE);
+                self.oval(0., 0., 15., 15., PALE);
                 for (x, y) in [(0., -14.), (12., 7.), (-12., 7.)] {
                     self.polygon(&[(0., 0.), (x, y), (x * 0.7 - y * 0.4, y * 0.7 + x * 0.4)]);
                 }
@@ -400,7 +396,7 @@ impl Pen<'_> {
             ]),
             CoilExchanger => {
                 for x in [-20., 0., 20.] {
-                    self.oval(x, 0., 10., 12., Color32::WHITE);
+                    self.oval(x, 0., 10., 12., PALE);
                 }
             }
             _ => (),

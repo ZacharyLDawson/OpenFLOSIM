@@ -126,9 +126,9 @@ impl Panel {
         paint.line_segment([at([z,0.]),at([z,stages.intersection])],Stroke::new(1_f32,TEAL));
         paint.add(Shape::line([[b,b],[z,stages.intersection],[d,d]].map(at).to_vec(),Stroke::new(1.8_f32,TEAL)));
         paint.add(Shape::line((0..=100).map(|i|{let x=i as f64/100.;at([x,equilibrium(x,alpha)])}).collect(),Stroke::new(2_f32,BLUE)));
-        paint.add(Shape::line(stages.steps.into_iter().map(at).collect(),Stroke::new(1.4_f32,Color32::from_rgb(184,86,17))));
+        paint.add(Shape::line(stages.steps.into_iter().map(at).collect(),Stroke::new(1.4_f32,AMBER)));
         ui.label("Liquid x →    Vapour y ↑    Both axes run from 0 to 1.");
-        ui.horizontal_wrapped(|ui|{ui.colored_label(BLUE,"Equilibrium");ui.colored_label(TEAL,"Operating lines");ui.colored_label(Color32::from_rgb(184,86,17),"Ideal stages");});
+        ui.horizontal_wrapped(|ui|{ui.colored_label(BLUE,"Equilibrium");ui.colored_label(TEAL,"Operating lines");ui.colored_label(AMBER,"Ideal stages");});
     });
         self.open = open;
     }

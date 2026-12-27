@@ -4,11 +4,17 @@ OpenFLOSIM is an MIT-licensed Windows desktop simulator for process modelling an
 
 **Simple** keeps the main flowsheet, component editor, workbook, diagnostics and calculation steps in reach. Select **Advanced** in the top bar for the extended equipment palette, engineering studies, solver controls and limit checks. Both modes use the same project and equations. The app remembers your choice.
 
-**Model status** · Version 0.8.0 is an engineering development build. The models have limited domains and regression tests. They have no independent plant-design or safety validation. Do not rely on the results for protective devices, emergency procedures or operation of real equipment.
+**Model status** · Version 0.9.0 is an engineering development build. The models have limited domains and regression tests. They have no independent plant-design or safety validation. Do not rely on the results for protective devices, emergency procedures or operation of real equipment.
 
 ## Download for Windows
 
 For the latest published build, get [OpenFLOSIM.exe from the latest release](https://github.com/ZacharyLDawson/OpenFLOSIM/releases/latest) under **Assets**, then run the executable. The main branch can be ahead of published releases. Check the version in the title bar.
+
+## Arrange the workbench
+
+Drag panel dividers to resize. Drag a tab to redock it or right-click for panel actions. Use the triangle to collapse a group, the cross to close a tab and **Panels** to bring it back. Double-click a tab to maximise it. **Esc** or **Restore layout** returns to the split view. **Panels → Reset layout** resets the saved workspace. PFD stays on the main surface. The layout is local to this Windows account and independent of saved projects.
+
+Use the **Equipment** search to narrow the palette. **Project** lists the equipment and streams already on the flowsheet. Click a feed or its stream, then use **Properties → Edit composition**. The adjacent **Mixture** menu includes component search, custom materials, concentration and reference data. Calculated streams show their results.
 
 ## Try a solved flowsheet
 
@@ -32,9 +38,9 @@ Each example opens with the solver running. Change an input to recalculate, or u
 
 ## Components and mixtures
 
-Choose **Home → Components** to open the component manager. New projects start with water alone and support 32 components. Remove unused materials on the **Project** tab. Keep at least one material and clear any feed fractions or key-component specifications that use the material first. Double-click a stream or unit to open a movable property editor. **Dock right** returns it to the sidebar.
+Choose **Home → Components** to open the component manager. New projects start with water alone and support 32 components. Remove unused materials on the **Project** tab. Keep at least one material and clear any feed fractions or key-component specifications that use the material first. Double-click a stream or unit to open a movable property editor. Drag its tab to dock it again.
 
-- **Find liquids** searches 503 entries by name, formula or CAS number where available. Click **Add** to make a material available throughout the project.
+- **Find components** searches 503 liquid records and four gas records. Exact names, formulae and CAS numbers come first. Try `ethane`, `C2H6` or `74-84-0`. Use **Show related results** to include partial matches. Click **Add** to make a material available throughout the project.
 - **Custom material** needs only a name in **Mass balance only**. For a molar balance enter molar mass as well. For example, enter Dry air and 28.97 g/mol, leaving density, heat capacity and viscosity at zero. Zero marks missing data. A volume conversion needs density. Full liquid calculations need density, heat capacity and viscosity. Direct gas machine feeds need gas heat capacity and molar mass. For a single compound the optional [PubChem lookup](https://pubchem.ncbi.nlm.nih.gov/pug_rest/PUG_REST_Tutorial.html) sends the entered name over HTTPS using Windows curl. Check the returned formula. It supplies only molecular weight.
 - **Feed composition** accepts independent mass or mole percentages. Select the feed, enter a total of 100% and choose **Apply to feed**. Molar units require molecular weights for all nonzero components.
 - **Mass concentration** accepts component mass per final liquid volume. Choose a feed, balance fluid and units such as g/L or mg/L. The balance fluid fills the remaining volume using additive liquid volumes. **Apply to feed** stores equivalent mass fractions. Later property changes keep these fractions fixed. Stream results use component mass fraction times mixture density. Workbook CSV concentrations are in kg/m³.
@@ -107,6 +113,8 @@ Select **Density & concentrations** on a stream for component mass per liquid vo
 - Splitters divide total flow. Separators apply per-component recoveries. The binary column estimates compositions from a Fenske total-reflux separation factor, constant relative volatility and chosen benzene recovery. Both products return to feed temperature. The shortcut omits finite reflux, vapor equilibrium calculations and condenser and reboiler loads.
 - **Safety** compares delivery pressures and velocities with user-entered limits. **Economics** estimates electricity cost from positive shaft demand and an ideal motor. P&ID instrument and signal annotations are schematic. Relief sizing, flare networks, blowdown, emergency shutdown logic, whole-plant dynamics and operator training are outside this release.
 
+Gas records use the existing hydrocarbon molar masses and constant ideal gas heat capacities at 298.15 K from the NIST Chemistry WebBook for [methane](https://webbook.nist.gov/cgi/cbook.cgi?ID=C74828&Mask=1), [ethane](https://webbook.nist.gov/cgi/cbook.cgi?ID=C74840&Mask=1), [propane](https://webbook.nist.gov/cgi/cbook.cgi?ID=C74986&Mask=1) and [n-butane](https://webbook.nist.gov/cgi/cbook.cgi?ID=C106978&Mask=1). Liquid densities and viscosities are deliberately blank for these entries.
+
 ## Build on Windows
 
 Install [Rust](https://rustup.rs/) with a Windows linker. From the repository root run
@@ -117,5 +125,21 @@ cargo run --release --locked
 ```
 
 With the standard Windows toolchain, `cargo build --release --locked` produces `target/release/OpenFLOSIM.exe`. Custom targets add their target triple under `target/`.
+
+### Native UI checks
+
+The Windows desktop uses eframe 0.38.1, wgpu and egui_dock 0.23. It loads Segoe UI and Cascadia Mono or Consolas when installed, with bundled fallback fonts. The local theme draws on [fluent-egui](https://github.com/code-leitianshuo/fluent-egui). Set `EGUI_INSPECTION=1` before launch to opt into the egui inspection protocol.
+
+To reproduce the workbench check, open PowerShell in the repository and run
+
+```powershell
+foreach ($height in 720, 1080) {
+    $env:OPENFLOSIM_UI_CHECK = "$height"
+    cargo run --release --locked --features ui-check
+}
+Remove-Item Env:OPENFLOSIM_UI_CHECK
+```
+
+The check uses an isolated layout and sample project. It measures 600 UI frame intervals while cycling a window, expanding and collapsing the project tree and moving the viewport. It saves a timing report and PNG captures of the application surface next to the test executable, then closes. These intervals measure app redraws, not physical display refresh. Run `cargo build --release --locked` afterwards to package the standard executable.
 
 [MIT license](LICENSE)

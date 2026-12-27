@@ -63,6 +63,7 @@ impl Range {
     }
 }
 pub struct Panel {
+    pub jump: Option<Item>,
     pub open: bool,
     pub page: usize,
     from: usize,
@@ -77,6 +78,7 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            jump: None,
             open: false,
             page: 0,
             from: 0,
@@ -139,78 +141,183 @@ impl Panel {
             return;
         }
         let mut open = true;
-        Window::new("Flowsheet analysis")
-            .open(&mut open)
-            .default_width(570.)
-            .show(ctx, |ui| {
-                self.body(ui, p, r, advanced);
-            });
+        Window::new(if advanced {
+            "Flowsheet analysis"
+        } else {
+            "Degrees of freedom"
+        })
+        .id(Id::unique("analysis"))
+        .vscroll(true)
+        .open(&mut open)
+        .default_size([565., 435.])
+        .default_pos(ctx.content_rect().center() - vec2(283., 240.))
+        .show(ctx, |ui| {
+            self.body(ui, p, r, advanced);
+        });
         self.open = open;
+    }
+    fn balance_report(&mut self, ui: &mut Ui, p: &Project, r: &Solution) {
+        let d = degrees(p, &r.states);
+        let missing = d.free.len();
+        let (status, color) = if d.conflicts > 0 {
+            ("Conflicting specifications", RED)
+        } else if r.failed() {
+            ("Check the flowsheet", AMBER)
+        } else if missing > 0 {
+            ("More information needed", AMBER)
+        } else if r.states.is_empty() {
+            ("Run to check the model", BLUE)
+        } else if d.partial {
+            ("All flows determined at this split", TEAL)
+        } else {
+            ("All balance inputs supplied", TEAL)
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("{missing}")).size(32.).color(color));
+            ui.vertical(|ui| {
+                ui.label(theme::title(status).color(color));
+                ui.weak(if missing == 1 {
+                    "degree of freedom"
+                } else {
+                    "degrees of freedom"
+                });
+            });
+        });
+        if d.conflicts > 0 {
+            ui.label("Clear one of the conflicting inputs and run again.");
+        }
+        for issue in r.issues.iter().filter(|i| !i.warning).take(4) {
+            ui.horizontal_wrapped(|ui| {
+                for &item in &issue.targets {
+                    let name = match item {
+                        Item::Unit(i) => &p.units[i].tag,
+                        Item::Stream(i) => &p.streams[i].tag,
+                    };
+                    if ui.link(name).clicked() {
+                        self.jump = Some(item);
+                    }
+                }
+                ui.label(&issue.message);
+            });
+        }
+        if missing > 0 {
+            heading(ui, "Where to enter a value");
+            ui.weak("Select a stream to open its properties. These are possible choices for the free variables.");
+            Grid::new("balance_steps")
+                .striped(true)
+                .min_col_width(80.)
+                .show(ui, |ui| {
+                    for label in ["Stream", "From", "Input to review"] {
+                        ui.strong(label);
+                    }
+                    ui.end_row();
+                    for &j in &d.free {
+                        let n = p.streams.len();
+                        let k = j % n;
+                        let s = &p.streams[k];
+                        if ui.link(&s.tag).clicked() {
+                            self.jump = Some(Item::Stream(k));
+                        }
+                        ui.label(&p.units[s.from].tag);
+                        ui.label(if j < n {
+                            "Flow"
+                        } else if s.temp.is_some() {
+                            "Mass flow or composition"
+                        } else {
+                            "Temperature, once flow is known"
+                        });
+                        ui.end_row();
+                    }
+                });
+        }
+        if missing == 0 && d.conflicts == 0 && !r.failed() && !r.states.is_empty() {
+            heading(ui, "Stream specifications");
+            Grid::new("solved_review")
+                .striped(true)
+                .spacing(vec2(23., 5.))
+                .show(ui, |ui| {
+                    for t in ["Stream", "Source", "Flow", "Basis"] {
+                        ui.strong(t);
+                    }
+                    ui.end_row();
+                    for (j, (stream, state)) in p.streams.iter().zip(&r.states).enumerate() {
+                        if ui
+                            .link(&stream.tag)
+                            .on_hover_text("Open stream properties")
+                            .clicked()
+                        {
+                            self.jump = Some(Item::Stream(j));
+                        }
+                        ui.label(&p.units[stream.from].tag);
+                        ui.monospace(
+                            state
+                                .mass
+                                .map(|m| {
+                                    stream.phase_flow(p.data, state.mix, m, state.phase_density)
+                                })
+                                .unwrap_or_else(|| "Unknown".into()),
+                        );
+                        let linked = p.links.iter().any(|l| l.target == j);
+                        ui.colored_label(
+                            if stream.mass.is_some() { INK } else { TEAL },
+                            if stream.mass.is_some() {
+                                "Specified"
+                            } else if linked {
+                                "Set link"
+                            } else {
+                                "Calculated"
+                            },
+                        );
+                        ui.end_row();
+                    }
+                });
+        }
+        ui.separator();
+        ui.label(format!(
+            "{} variables − {} independent equations = {} free",
+            d.variables, d.rank, missing
+        ));
+        if d.partial {
+            ui.weak(if p.mass_only{"Local estimate for mass flow. Changing composition or recovery can change this count."}else{"Local estimate with fixed splits. Check pressure and composition separately."});
+        }
+        ui.collapsing("Equations and assumptions",|ui|{
+            for (title,v) in [("Variables",d.variables),("Equations",d.equations),("Independent equations",d.rank),("Inconsistent equations",d.conflicts)]{
+                ui.horizontal(|ui|{ui.add_sized([205.,21.],Label::new(title));ui.monospace(v.to_string());});
+            }
+            ui.weak(if p.mass_only{"Counts stream mass flows and Set links."}else{"Counts mass and sensible enthalpy rates with known heat capacities. Hydraulic equations are excluded."});
+        });
     }
     fn body(&mut self, ui: &mut Ui, p: &mut Project, r: &Solution, advanced: bool) {
         if !advanced {
             self.page = 0;
         }
-        ui.horizontal_wrapped(|ui| {
-            for (i, label) in [
-                "Degrees of freedom",
-                "Set",
-                "Adjust",
-                "Optimise",
-                "Monte Carlo",
-            ]
-            .iter()
-            .enumerate()
-            {
-                if (advanced || i == 0) && ui.selectable_value(&mut self.page, i, *label).clicked()
+        if advanced {
+            ui.horizontal_wrapped(|ui| {
+                for (i, label) in [
+                    "Degrees of freedom",
+                    "Set",
+                    "Adjust",
+                    "Optimise",
+                    "Monte Carlo",
+                ]
+                .iter()
+                .enumerate()
                 {
-                    self.message.clear();
+                    if (advanced || i == 0)
+                        && ui.selectable_value(&mut self.page, i, *label).clicked()
+                    {
+                        self.message.clear();
+                    }
                 }
-            }
-        });
-        ui.separator();
+            });
+            ui.separator();
+        }
         if p.streams.is_empty() {
             ui.label("Connect a feed to start the analysis.");
             return;
         }
         if self.page == 0 {
-            let d = degrees(p, &r.states);
-            ui.heading(format!("{} free variables", d.free.len()));
-            ui.label(format!(
-                "{} variables   •   {} equations   •   Rank {}   •   {} inconsistent rows",
-                d.variables, d.equations, d.rank, d.conflicts
-            ));
-            ui.label(if p.mass_only {
-                "Mass flow equations including linear links."
-            } else {
-                "Mass and sensible enthalpy rates. Run to include calculated compositions."
-            });
-            if d.partial {
-                ui.colored_label(BLUE,"Local estimate. Solved separations use fixed split ratios. Pressure, composition changes and unresolved temperatures need the full solve.");
-            }
-            if !d.free.is_empty() {
-                heading(ui, "One possible set of independent variables");
-                ScrollArea::vertical().max_height(180.).show(ui, |ui| {
-                    for j in d.free {
-                        let n = p.streams.len();
-                        ui.label(format!(
-                            "{}   •   {}",
-                            p.streams[j % n].tag,
-                            if j < n {
-                                "Flow"
-                            } else {
-                                "Enthalpy rate (flow and temperature)"
-                            }
-                        ));
-                    }
-                });
-            }
-            if r.failed() {
-                ui.colored_label(
-                    RED,
-                    "Check Results & messages for connection or specification errors.",
-                );
-            }
+            self.balance_report(ui, p, r);
             return;
         }
         if self.page == 1 {

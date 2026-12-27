@@ -1,3 +1,4 @@
+mod search;
 use super::*;
 use std::sync::mpsc::{self, Receiver};
 
@@ -9,17 +10,24 @@ pub struct Panel {
     pub message: String,
     pending: Option<Receiver<(String, Result<(String, f64), String>)>>,
     feed: Option<usize>,
+    reload: bool,
+    related: bool,
     amounts: Mix,
     mole: bool,
     balance: usize,
     density: Option<f64>,
 }
 impl Panel {
+    #[cfg(feature = "ui-check")]
+    pub fn check_search(&mut self) {
+        self.query = "ethane".into();
+        self.tab = 1;
+    }
     pub fn tabs(&mut self, ui: &mut Ui, count: usize) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             for (i, label) in [
                 "Project",
-                "Find liquids",
+                "Find components",
                 "Custom material",
                 "Feed composition",
                 "Mass concentration",
@@ -29,7 +37,7 @@ impl Panel {
             {
                 if ui.selectable_value(&mut self.tab, i, *label).clicked() {
                     self.message.clear();
-                    self.feed = None;
+                    self.reload = true;
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -46,43 +54,7 @@ impl Panel {
     }
     pub fn body(&mut self, ui: &mut Ui, p: &mut Project) {
         match self.tab {
-            1 => {
-                ui.horizontal(|ui| {
-                    ui.strong(format!("{} reference liquids", catalog().len()));
-                    ui.add(
-                        TextEdit::singleline(&mut self.query)
-                            .desired_width(315.)
-                            .hint_text("Search by name, formula or CAS number"),
-                    );
-                });
-                ui.label(
-                    "Estimates at 25 °C and 1 atm. Solutions keep their listed mass concentration.",
-                );
-                ui.separator();
-                let q = self.query.trim().to_lowercase();
-                let matches: Vec<_> = catalog()
-                    .iter()
-                    .filter(|m| {
-                        m.name.to_lowercase().contains(&q)
-                            || m.reference.to_lowercase().contains(&q)
-                    })
-                    .collect();
-                if matches.is_empty() {
-                    ui.label("No match. Try Custom material for a new compound or bulk mixture.");
-                }
-                ScrollArea::vertical().id_salt("catalog").max_height(330.).show_rows(ui,44.,matches.len(),|ui,range|{
- for i in range{let m=matches[i];
- ui.push_id(i,|ui|{ui.horizontal(|ui|{
- let used=p.names.iter().any(|n|n.eq_ignore_ascii_case(&m.name));
- if ui.add_enabled(!used && p.names.len()<N,Button::new(if used{"Added"}else{"+ Add"}).min_size(vec2(62.,30.))).clicked(){self.add(p,m);}
- ui.vertical(|ui|{
- ui.horizontal(|ui|{ui.strong(&m.name);ui.weak(&m.reference);});
- ui.label(format!("ρ  {:.3} kg/m³      Cp  {:.4} kJ/(kg K)      μ  {:.5} mPa s      {}",m.rho,m.cp,m.mu,if m.mw==0.{"Bulk solution".into()}else{format!("{:.4} g/mol",m.mw)}));
- });
- });});
- }
- });
-            }
+            1 => self.library(ui, p),
             2 => {
                 if p.mass_only {
                     ui.label("Mass balance only • enter a name. Add molar mass for mole fractions or molar flow.");
@@ -210,6 +182,71 @@ impl Panel {
         ui.separator();
         ui.colored_label(BLUE, &self.message);
     }
+    pub fn for_feed(&mut self, j: usize, s: &Stream, tab: usize) {
+        self.tab = tab;
+        self.message.clear();
+        self.feed = Some(j);
+        self.mole = s.mole;
+        self.reload = true;
+    }
+    fn library(&mut self, ui: &mut Ui, p: &mut Project) {
+        ui.horizontal(|ui| {
+            if ui
+                .add(
+                    TextEdit::singleline(&mut self.query)
+                        .desired_width(345.)
+                        .hint_text("Name, formula or CAS number"),
+                )
+                .changed()
+            {
+                self.related = false;
+            }
+            if ui.button("Clear").clicked() {
+                self.query.clear();
+            }
+        });
+        let mut matches = search::find(&self.query);
+        let exact = matches.iter().take_while(|m| m.exact(&self.query)).count();
+        ui.horizontal(|ui| {
+            if exact > 0 && matches.len() > exact {
+                ui.strong(format!(
+                    "{exact} exact match{}",
+                    if exact == 1 { "" } else { "es" }
+                ));
+                ui.checkbox(
+                    &mut self.related,
+                    format!("Show {} related results", matches.len() - exact),
+                );
+                if !self.related {
+                    matches.truncate(exact);
+                }
+            } else {
+                ui.strong(format!("{} results", matches.len()));
+            }
+            ui.weak("Reference data at 25 °C");
+        });
+        ui.separator();
+        if matches.is_empty() {
+            ui.label("No matches. Use Custom material to add a new compound.");
+        }
+        ScrollArea::vertical().id_salt(("catalog",&self.query)).max_height(340.).show_rows(ui,48.,matches.len(),|ui,range|{
+            for i in range{
+                let record=matches[i];let m=&record.material;
+                let used=p.index(&m.name).is_some();
+                ui.push_id(i,|ui|ui.horizontal(|ui|{
+                    if ui.add_enabled(!used && p.names.len()<N,Button::new(if used{"Added"}else{"+ Add"}).min_size(vec2(65.,30.))).clicked(){self.add(p,m);}
+                    ui.vertical(|ui|{
+                        ui.horizontal(|ui|{ui.strong(&m.name);ui.weak(&m.reference);ui.colored_label(BLUE,if record.gas{"Gas"}else{"Liquid"});});
+                        if record.gas{
+                            ui.label(format!("{:.4} g/mol    ·    Gas Cp {:.4} kJ/(kg K)    ·    NIST    ·    No liquid data",m.mw,m.cp));
+                        }else{
+                            ui.label(format!("ρ {:.3} kg/m³     Cp {:.4} kJ/(kg K)     μ {:.5} mPa s     {}",m.rho,m.cp,m.mu,if m.mw==0.{"Bulk solution".into()}else{format!("{:.4} g/mol",m.mw)}));
+                        }
+                    });
+                }));
+            }
+        });
+    }
     fn concentration(&mut self, ui: &mut Ui, p: &mut Project, j: usize) {
         let s = &mut p.streams[j];
         if self.feed != Some(j) {
@@ -223,7 +260,7 @@ impl Panel {
         }
         if p.names.len() < 2 {
             ui.label(
-                "Add another material under Find liquids or Custom material to prepare a mixture.",
+                "Add another material under Find components or Custom material to prepare a mixture.",
             );
         }
         self.balance = self.balance.min(p.names.len() - 1);
@@ -399,6 +436,9 @@ impl Panel {
                 self.amounts = [0.; N];
             }
         });
+        if std::mem::take(&mut self.reload) {
+            self.feed = None;
+        }
         if self.tab == 4 {
             self.concentration(ui, p, j);
             return;

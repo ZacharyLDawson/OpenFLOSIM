@@ -1,13 +1,8 @@
 use eframe::egui::*;
 #[path = "symbols.rs"]
 mod symbols;
+use crate::ui::theme::*;
 use flowsim::*;
-pub const INK: Color32 = Color32::from_rgb(34, 55, 78);
-pub const BLUE: Color32 = Color32::from_rgb(16, 93, 164);
-pub const TEAL: Color32 = Color32::from_rgb(0, 119, 114);
-pub const RED: Color32 = Color32::from_rgb(180, 48, 33);
-pub const PALE: Color32 = Color32::from_rgb(232, 241, 249);
-pub const LINE: Color32 = Color32::from_rgb(180, 196, 210);
 pub const VIEWS: [&str; 3] = ["PFD", "BFD", "P&ID"];
 pub enum Mark {
     Line(Vec<Pos2>, Color32, f32),
@@ -52,7 +47,7 @@ impl Drawing {
                     painter.add(Shape::convex_polygon(
                         ps.iter().map(map).collect(),
                         *f,
-                        Stroke::new(1.4 * z, *c),
+                        Stroke::new((1.4 * z).max(1.), *c),
                     ));
                 }
                 Mark::Label(p, t, size, c) => {
@@ -61,7 +56,7 @@ impl Drawing {
                         Align2::CENTER_CENTER,
                         t,
                         FontId::proportional(if z < 0.55 {
-                            size * z
+                            (size * z).round().max(1.)
                         } else {
                             (size * z).round().max(12.)
                         }),
@@ -103,11 +98,7 @@ impl Drawing {
         }
         match k {
             Kind::Feed | Kind::Outlet => {
-                let f = if k == Kind::Feed {
-                    Color32::from_rgb(215, 242, 236)
-                } else {
-                    PALE
-                };
+                let f = PALE;
                 self.area(
                     vec![
                         at(-42., -14.),
@@ -153,7 +144,7 @@ impl Drawing {
                             at(26. * a.cos(), 26. * a.sin())
                         })
                         .collect(),
-                    Color32::WHITE,
+                    PALE,
                     c,
                 );
                 self.area(vec![at(-12., -15.), at(21., 0.), at(-12., 15.)], PALE, c);
@@ -202,7 +193,7 @@ impl Drawing {
                     ));
                 }
                 ps.push(at(25., -27.));
-                self.area(ps, Color32::WHITE, c);
+                self.area(ps, PALE, c);
                 if k == Kind::Column {
                     for y in [-24., -12., 0., 12., 24.] {
                         self.line(vec![at(-24., y), at(24., y)], c, 1.3);
@@ -221,7 +212,7 @@ impl Drawing {
                             at(30. * a.cos(), 30. * a.sin())
                         })
                         .collect(),
-                    Color32::from_rgb(255, 242, 213),
+                    PALE,
                     c,
                 );
                 self.line(
@@ -345,7 +336,7 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         }
         for (name, bounds) in groups {
             let area = bounds.expand2(vec2(62., 78.));
-            d.rect(area, Color32::from_rgb(246, 250, 253), LINE);
+            d.rect(area, CHROME, LINE);
             d.text(area.center_top() + vec2(0., 16.), name, 15., BLUE);
         }
     }
@@ -359,8 +350,8 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
             match s.role {
                 LineRole::Process => INK,
                 LineRole::Recycle => TEAL,
-                LineRole::Purge => Color32::from_rgb(162, 77, 12),
-                LineRole::Bypass => Color32::from_rgb(102, 65, 159),
+                LineRole::Purge => AMBER,
+                LineRole::Bypass => Color32::from_rgb(193, 166, 243),
             }
         };
         d.line(path.clone(), c, 1.8);
@@ -384,7 +375,7 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
             let diameter = s.pipe.diameter / 1000. / METRES[k];
             let bore = format!("{diameter:.5}");
             format!(
-                "{}  /  {} {}",
+                "{} / {} {}",
                 s.tag,
                 bore.trim_end_matches('0').trim_end_matches('.'),
                 LENGTH_UNITS[k]
@@ -402,7 +393,13 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
         } else {
             format!("{title} · {:?}", s.role)
         };
-        d.text(mid - vec2(0., height), title, 13., c);
+        let label_offset = if v == 2 && two_products && s.lower && !near_source {
+            // Keep the lower branch label away from the upper port.
+            vec2(0., 16.)
+        } else {
+            vec2(0., -height)
+        };
+        d.text(mid + label_offset, title, 13., c);
         if v == 2 {
             d.instrumentation(s, mid);
             if s.pipe.rise != 0. {
@@ -430,11 +427,7 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
                     LINE,
                     1.,
                 );
-                d.rect(
-                    Rect::from_center_size(center, vec2(170., 76.)),
-                    Color32::WHITE,
-                    BLUE,
-                );
+                d.rect(Rect::from_center_size(center, vec2(170., 76.)), PALE, BLUE);
                 d.rect(
                     Rect::from_center_size(center - vec2(0., 27.), vec2(170., 22.)),
                     PALE,
@@ -483,13 +476,7 @@ pub fn diagram(p: &Project, r: &Solution, v: usize, labels: bool) -> Drawing {
     }
     for u in &p.units {
         let a = Pos2::from(u.pos[v]);
-        d.equipment_symbol(
-            u.kind,
-            u.equipment.variant,
-            a,
-            v == 1,
-            if u.kind == Kind::Feed { TEAL } else { INK },
-        );
+        d.equipment_symbol(u.kind, u.equipment.variant, a, v == 1, INK);
         let offset = if v == 1 {
             vec2(0., 37.)
         } else {
@@ -512,7 +499,7 @@ impl Drawing {
             for side in [-12., 12.] {
                 self.area(
                     vec![valve, valve + vec2(side, -9.), valve + vec2(side, 9.)],
-                    Color32::WHITE,
+                    PALE,
                     INK,
                 );
             }
@@ -529,7 +516,7 @@ impl Drawing {
                 center + vec2(a.cos(), a.sin()) * 22.
             })
             .collect();
-        self.area(ring, Color32::WHITE, INK);
+        self.area(ring, PALE, INK);
         if let Some((code, number)) = s.instrument.split_once('-') {
             self.text(center - vec2(0., 7.), code, 11., INK);
             self.text(center + vec2(0., 7.), number, 11., INK);

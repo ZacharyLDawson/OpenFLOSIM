@@ -615,7 +615,7 @@ fn trend(ui: &mut Ui, tank: &Tank, chart: usize) {
             rect.bottom() - ((y - low) / (high - low)) as f32 * rect.height(),
         )
     };
-    painter.rect_filled(rect, 0., Color32::WHITE);
+    painter.rect_filled(rect, 0., CANVAS);
     let unit = ["%", "°C", "kg/s"][chart];
     for i in 0..=4 {
         let y = low + (high - low) * (i as f64 / 4.);
