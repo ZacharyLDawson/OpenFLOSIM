@@ -154,31 +154,49 @@ pub trait TickBox {
 
 impl TickBox for Ui {
     fn tick_box(&mut self, checked: &mut bool, label: impl Into<String>) -> Response {
+        const SIDE: f32 = 15.;
         self.scope(|ui| {
+            // Preserve native label layout, keyboard input and accessibility.
             let style = ui.style_mut();
-            style.spacing.icon_width = 16.;
-            style.spacing.icon_width_inner = 9.;
+            style.spacing.icon_width = SIDE;
             style.spacing.icon_spacing = 6.;
             let widgets = &mut style.visuals.widgets;
-            for (widget, focused) in [
-                (&mut widgets.inactive, false),
-                (&mut widgets.hovered, true),
-                (&mut widgets.active, true),
+            for widget in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
             ] {
-                let accent = if focused { INK } else { BLUE };
-                widget.bg_fill = if *checked {
-                    accent
-                } else if focused {
-                    FIELD
-                } else {
-                    CANVAS
-                };
-                widget.bg_stroke =
-                    Stroke::new(1., if *checked || focused { accent } else { MUTED });
-                widget.fg_stroke = Stroke::new(2., CANVAS);
-                widget.corner_radius = 3.into();
+                widget.bg_fill = Color32::TRANSPARENT;
+                widget.bg_stroke = Stroke::NONE;
+                widget.fg_stroke = Stroke::NONE;
             }
-            ui.checkbox(checked, RichText::new(label.into()).color(INK))
+            let response = ui.checkbox(checked, RichText::new(label.into()).color(INK));
+            if ui.is_rect_visible(response.rect) {
+                let centre = response.rect.left_center() + vec2(SIDE * 0.5, 0.);
+                let rect = Rect::from_center_size(centre, Vec2::splat(SIDE));
+                let highlighted = response.hovered() || response.has_focus();
+                let edge = if highlighted {
+                    BLUE
+                } else {
+                    Color32::from_rgb(110, 120, 133)
+                };
+                let fill = if *checked {
+                    Color32::from_rgb(58, 75, 90)
+                } else {
+                    PALE
+                };
+                let painter = ui.painter();
+                painter.rect(rect, 3., fill, Stroke::new(1., edge), StrokeKind::Inside);
+                if *checked {
+                    let tick = [
+                        centre + vec2(-4., 0.),
+                        centre + vec2(-1.25, 2.75),
+                        centre + vec2(4., -2.75),
+                    ];
+                    painter.add(Shape::line(tick.to_vec(), Stroke::new(1.8, INK)));
+                }
+            }
+            response
         })
         .inner
     }
