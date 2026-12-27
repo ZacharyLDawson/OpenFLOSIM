@@ -154,7 +154,7 @@ impl App {
                     continue;
                 }
                 let mut shown = self.dock.contains_panel(pane);
-                if ui.checkbox(&mut shown, pane.label()).changed() {
+                if ui.tick_box(&mut shown, pane.label()).changed() {
                     if shown {
                         self.dock.reveal = Some(pane);
                     } else {

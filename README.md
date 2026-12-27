@@ -4,7 +4,7 @@ OpenFLOSIM is an MIT-licensed Windows desktop simulator for process modelling an
 
 **Simple** keeps the main flowsheet, component editor, workbook, diagnostics and calculation steps in reach. Select **Advanced** in the top bar for the extended equipment palette, engineering studies, solver controls and limit checks. Both modes use the same project and equations. The app remembers your choice.
 
-**Model status** · Version 0.9.1 is an engineering development build. The models have limited domains and regression tests. They have no independent plant-design or safety validation. Do not rely on the results for protective devices, emergency procedures or operation of real equipment.
+**Model status** · Version 0.9.2 is an engineering development build. The models have limited domains and regression tests. They have no independent plant-design or safety validation. Do not rely on the results for protective devices, emergency procedures or operation of real equipment.
 
 ## Download for Windows
 

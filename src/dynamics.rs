@@ -388,7 +388,7 @@ impl Tank {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
             if ui
-                .checkbox(&mut self.control.automatic, "Fill PID")
+                .tick_box(&mut self.control.automatic, "Fill PID")
                 .changed()
             {
                 self.control.last_fill = self.fill();

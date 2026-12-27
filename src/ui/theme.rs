@@ -147,3 +147,39 @@ pub fn dock(ui: &Ui) -> egui_dock::Style {
     s.tab.hline_below_active_tab_name = true;
     s
 }
+
+pub trait TickBox {
+    fn tick_box(&mut self, checked: &mut bool, label: impl Into<String>) -> Response;
+}
+
+impl TickBox for Ui {
+    fn tick_box(&mut self, checked: &mut bool, label: impl Into<String>) -> Response {
+        self.scope(|ui| {
+            let style = ui.style_mut();
+            style.spacing.icon_width = 16.;
+            style.spacing.icon_width_inner = 9.;
+            style.spacing.icon_spacing = 6.;
+            let widgets = &mut style.visuals.widgets;
+            for (widget, focused) in [
+                (&mut widgets.inactive, false),
+                (&mut widgets.hovered, true),
+                (&mut widgets.active, true),
+            ] {
+                let accent = if focused { INK } else { BLUE };
+                widget.bg_fill = if *checked {
+                    accent
+                } else if focused {
+                    FIELD
+                } else {
+                    CANVAS
+                };
+                widget.bg_stroke =
+                    Stroke::new(1., if *checked || focused { accent } else { MUTED });
+                widget.fg_stroke = Stroke::new(2., CANVAS);
+                widget.corner_radius = 3.into();
+            }
+            ui.checkbox(checked, RichText::new(label.into()).color(INK))
+        })
+        .inner
+    }
+}

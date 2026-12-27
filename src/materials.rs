@@ -228,7 +228,7 @@ impl Panel {
                     "{exact} exact match{}",
                     if exact == 1 { "" } else { "es" }
                 ));
-                ui.checkbox(
+                ui.tick_box(
                     &mut self.related,
                     format!("Show {} related results", matches.len() - exact),
                 );
@@ -390,7 +390,7 @@ impl Panel {
         let (unit, f) = scale(DENSITY, p.display.density);
         ui.horizontal(|ui| {
             let mut on = self.density.is_some();
-            if ui.checkbox(&mut on, "Measured mixture density").changed() {
+            if ui.tick_box(&mut on, "Measured mixture density").changed() {
                 self.density = on.then(|| s.available_density(p.data, s.mix).unwrap_or_default());
                 self.message.clear();
             }

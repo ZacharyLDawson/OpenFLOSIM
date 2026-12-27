@@ -60,11 +60,12 @@ fn tool(ui: &mut Ui, title: &str) -> Response {
     };
     match title {
         "Check" => {
-            p.circle_filled(origin, 8., TEAL);
-            p.add(Shape::line(
-                vec![at(-4., 0.), at(-1., 3.), at(5., -4.)],
-                Stroke::new(2_f32, CANVAS),
-            ));
+            p.circle_filled(origin, 8.5, TEAL);
+            let points = [at(-4.4, -0.1), at(-1.2, 3.1), at(4.6, -3.2)];
+            p.add(Shape::line(points.to_vec(), Stroke::new(2.2, CANVAS)));
+            for point in points {
+                p.circle_filled(point, 1.1, CANVAS);
+            }
         }
         "Calculations" => {
             sheet(BLUE);
@@ -190,9 +191,9 @@ impl App {
     }
     fn view_options(&mut self, ui: &mut Ui) {
         group(ui, "Alignment", |ui| {
-            ui.checkbox(&mut self.grid, "Grid");
-            ui.checkbox(&mut self.snap_grid, "Snap grid");
-            ui.checkbox(&mut self.scale, "Scale");
+            ui.tick_box(&mut self.grid, "Grid");
+            ui.tick_box(&mut self.snap_grid, "Snap grid");
+            ui.tick_box(&mut self.scale, "Scale");
         });
         group(ui, "Display", |ui| {
             ui.toggle_value(&mut self.hide_values, "Hide values");
@@ -608,7 +609,7 @@ impl App {
                             ui.selectable_value(&mut self.advanced, true, "Advanced");
                         });
                     self.pane_menu(ui);
-                    ui.checkbox(&mut self.p.mass_only, "Mass balance only")
+                    ui.tick_box(&mut self.p.mass_only, "Mass balance only")
                         .on_hover_text(
                             "Solve component flows without pressure or temperature inputs",
                         );
@@ -712,7 +713,7 @@ impl App {
                                 });
                                 self.view_switch(ui);
                                 group(ui, "View", |ui| {
-                                    ui.checkbox(&mut self.grid, "Grid");
+                                    ui.tick_box(&mut self.grid, "Grid");
                                     if tool(ui, "Fit").clicked() {
                                         self.fit = true;
                                     }
@@ -767,13 +768,13 @@ impl App {
                                 });
                                 group(ui, "Navigation", |ui| {
                                     let mut on = !self.no_focus;
-                                    if ui.checkbox(&mut on, "Focus tree selection").changed() {
+                                    if ui.tick_box(&mut on, "Focus tree selection").changed() {
                                         self.no_focus = !on;
                                     }
                                 });
                                 group(ui, "Connections", |ui| {
                                     let mut on = !self.no_level;
-                                    if ui.checkbox(&mut on, "Auto level").changed() {
+                                    if ui.tick_box(&mut on, "Auto level").changed() {
                                         self.no_level = !on;
                                     }
                                     if self.threshold == 0. {

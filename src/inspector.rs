@@ -86,7 +86,7 @@ fn flow_field(ui: &mut Ui, s: &mut Stream, state: State, data: Data, feed: bool)
     let mut fixed = s.mass.is_some();
     ui.horizontal(|ui| {
         ui.strong("Flow");
-        if ui.checkbox(&mut fixed, "Specified").changed() {
+        if ui.tick_box(&mut fixed, "Specified").changed() {
             s.mass = fixed.then_some(state.mass.unwrap_or(1.));
         }
     });
@@ -207,12 +207,12 @@ fn equipment_options(ui: &mut Ui, u: &mut Unit, expanded: bool, mass_only: bool)
                 );
                 ui.label("Isentropic efficiency");
                 ui.add(Slider::new(&mut u.spec.efficiency, 0.01..=1.));
-                ui.checkbox(&mut e.gas_confirmed, "I supplied gas-phase Cp");
+                ui.tick_box(&mut e.gas_confirmed, "I supplied gas-phase Cp");
                 ui.weak("Use gas heat capacities over the operating range. Liquid data will give incorrect results.");
             }
         }
         Kind::Valve if !mass_only && (expanded || e.use_kv) => {
-            ui.checkbox(&mut e.use_kv, "Use liquid Kv");
+            ui.tick_box(&mut e.use_kv, "Use liquid Kv");
             if e.use_kv {
                 ui.add(
                     DragValue::new(&mut e.kv)
@@ -264,7 +264,7 @@ fn equipment_options(ui: &mut Ui, u: &mut Unit, expanded: bool, mass_only: bool)
             }
         }
         Kind::Pump if !mass_only && (expanded || e.use_curve) => {
-            ui.checkbox(&mut e.use_curve, "Use centrifugal pump curve");
+            ui.tick_box(&mut e.use_curve, "Use centrifugal pump curve");
             if e.use_curve {
                 ui.label("Reference speed data");
                 ui.add(
@@ -404,7 +404,7 @@ fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) 
         }
         let mut on = spec.cake.is_some();
         if ui
-            .checkbox(&mut on, "Specify retentate / cake solids")
+            .tick_box(&mut on, "Specify retentate / cake solids")
             .changed()
         {
             spec.cake = on.then_some(CakeSpec {
@@ -446,7 +446,7 @@ fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) 
     if matches!(kind, Kind::Column | Kind::Separator) {
         let mut on = spec.product.is_some();
         if ui
-            .checkbox(&mut on, "Specify purity and recovery")
+            .tick_box(&mut on, "Specify purity and recovery")
             .changed()
         {
             spec.product = on.then_some(ProductSpec {
@@ -501,7 +501,7 @@ fn equipment(ui: &mut Ui, u: &mut Unit, d: &mut DisplayUnits, names: &[String]) 
         }
         Kind::Outlet => {
             let mut fixed = spec.target.is_some();
-            if ui.checkbox(&mut fixed, "Set back pressure").changed() {
+            if ui.tick_box(&mut fixed, "Set back pressure").changed() {
                 spec.target = fixed.then_some(101.325);
             }
             if let Some(value) = &mut spec.target {
@@ -549,7 +549,7 @@ fn field(
         let mut fixed = input.is_some();
         ui.horizontal(|ui| {
             ui.strong(name);
-            if ui.checkbox(&mut fixed, "Specified").changed() {
+            if ui.tick_box(&mut fixed, "Specified").changed() {
                 *input = fixed.then_some(result.unwrap_or(if name == "Flow" { 1. } else { 25. }));
             }
         });
@@ -776,7 +776,7 @@ impl App {
                     let n=&mut self.p.notes[i];
                     heading(ui,"Drawing note");
                     ui.add(TextEdit::singleline(&mut n.text).char_limit(90));
-                    ui.checkbox(&mut n.leader,"Leader arrow");
+                    ui.tick_box(&mut n.leader,"Leader arrow");
                     if ui.button("Delete note").clicked(){self.ribbon.active_note=None;self.p.notes.remove(i);}
                     return
                 }
@@ -1211,7 +1211,7 @@ fn stream_controls(
             }
         }
     }
-    ui.checkbox(&mut s.pin, "Pin results to flowsheet");
+    ui.tick_box(&mut s.pin, "Pin results to flowsheet");
     if view == 2 {
         heading(ui, "P&ID symbols");
         ui.label("Valve tag");
@@ -1227,7 +1227,7 @@ fn stream_controls(
                 .hint_text("e.g. FIC-101"),
         );
         if !s.instrument.is_empty() && !s.valve.is_empty() {
-            ui.checkbox(&mut s.signal, "Control signal to valve");
+            ui.tick_box(&mut s.signal, "Control signal to valve");
         }
         ui.weak("Tags add drawing symbols only. Clear a tag to remove its symbol.");
     }
@@ -1249,7 +1249,7 @@ fn stream_controls(
             if feed {
                 let balance = names.iter().position(|n| n == "Water").unwrap_or(0);
                 let mut on = s.density.is_some();
-                if ui.checkbox(&mut on, "Measured mixture density").changed() {
+                if ui.tick_box(&mut on, "Measured mixture density").changed() {
                     s.set_density(data, if on { rho } else { None }, balance);
                 }
                 if let Some(mut value) = s.density {
@@ -1278,7 +1278,7 @@ fn stream_controls(
 fn flash_inputs(ui: &mut Ui, u: &mut Unit, advanced: bool) {
     if u.kind == Kind::Separator && (advanced || u.spec.flash.is_some()) {
         let mut on = u.spec.flash.is_some();
-        if ui.checkbox(&mut on, "Peng–Robinson flash").changed() {
+        if ui.tick_box(&mut on, "Peng–Robinson flash").changed() {
             u.spec.flash = on.then_some(Default::default());
             if on {
                 u.spec.product = None;
